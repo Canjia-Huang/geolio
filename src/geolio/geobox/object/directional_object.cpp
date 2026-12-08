@@ -6,13 +6,13 @@
 
 #include <algorithm>
 #include <cmath>
-#include <geogram/mesh/mesh_geometry.h>
 #include <geogram_gfx/GLUP/GLUP.h>
 #include <geogram_gfx/imgui_ext/imgui_ext.h>
 #include <geogram_gfx/imgui_ext/icon_font.h>
 
 #include <geolio/common/log.h>
 #include <geolio/geobox/object/mesh_object.h>
+#include <geolio/geobox/object/vertex_position.h>
 #include <geolio/io/fra_io.h>
 
 namespace geolio::geobox
@@ -30,7 +30,22 @@ namespace geolio::geobox
         constexpr GEO::index_t NB_AXIS_COLORS =
             sizeof(AXIS_COLORS) / sizeof(AXIS_COLORS[0]);
 
-
+        /**
+         * @brief Reads the position of a vertex of a mesh as a 3-D point.
+         * @details The centers of the elements are averaged from the positions
+         *          the passes that draw the mesh read, whatever the dimension
+         *          and the precision of its vertices (see
+         *          mesh_vertex_position()).
+         * @param[in] mesh The mesh the vertex belongs to.
+         * @param[in] v Index of the vertex.
+         * @return The position of \p v, with 0 for the coordinates the mesh does
+         *         not have.
+         */
+        GEO::vec3 vertex_position_of(const GEO::Mesh& mesh, const GEO::index_t v) {
+            double p[3];
+            mesh_vertex_position(mesh, v, p);
+            return {p[0], p[1], p[2]};
+        }
     }
 
     DirectionalObject::DirectionalObject(
@@ -168,21 +183,36 @@ namespace geolio::geobox
             return;
         const GEO::Mesh& mesh = mesh_object->mesh();
 
-        // The frames are drawn from the center of the element they sit on.
+        // The frames are drawn from the center of the element they sit on. The
+        // centers are averaged here rather than with GEO::Geom::mesh_facet_center()
+        // and GEO::Geom::mesh_cell_center(), which read the position of a vertex
+        // as three doubles: a 2-D mesh has no z, and the vertices read from a
+        // single precision file are floats (see mesh_vertex_position()).
         const GEO::index_t nb = nb_frames();
         centers_.reserve(nb);
         switch (subelements_) {
             case GEO::MESH_VERTICES:
                 for (GEO::index_t v = 0; v < nb; ++v)
-                    centers_.push_back(mesh.vertices.point(v));
+                    centers_.push_back(vertex_position_of(mesh, v));
                 break;
             case GEO::MESH_FACETS:
-                for (GEO::index_t f = 0; f < nb; ++f)
-                    centers_.push_back(GEO::Geom::mesh_facet_center(mesh, f));
+                for (GEO::index_t f = 0; f < nb; ++f) {
+                    GEO::vec3 center(0.0, 0.0, 0.0);
+                    for (const GEO::index_t c : mesh.facets.corners(f))
+                        center += vertex_position_of(
+                            mesh, mesh.facet_corners.vertex(c));
+                    centers_.push_back(
+                        (1.0 / double(mesh.facets.nb_vertices(f))) * center);
+                }
                 break;
             case GEO::MESH_CELLS:
-                for (GEO::index_t c = 0; c < nb; ++c)
-                    centers_.push_back(GEO::Geom::mesh_cell_center(mesh, c));
+                for (GEO::index_t c = 0; c < nb; ++c) {
+                    GEO::vec3 center(0.0, 0.0, 0.0);
+                    const GEO::index_t nb_vertices = mesh.cells.nb_vertices(c);
+                    for (GEO::index_t lv = 0; lv < nb_vertices; ++lv)
+                        center += vertex_position_of(mesh, mesh.cells.vertex(c, lv));
+                    centers_.push_back((1.0 / double(nb_vertices)) * center);
+                }
                 break;
             default:
                 break;
@@ -194,7 +224,8 @@ namespace geolio::geobox
         double xyzmax[3] = {0.0, 0.0, 0.0};
         bool first = true;
         for (GEO::index_t v = 0; v < mesh.vertices.nb(); ++v) {
-            const double* p = mesh.vertices.point_ptr(v);
+            double p[3];
+            mesh_vertex_position(mesh, v, p);
             for (GEO::coord_index_t c = 0; c < 3; ++c) {
                 if (first || p[c] < xyzmin[c])
                     xyzmin[c] = p[c];

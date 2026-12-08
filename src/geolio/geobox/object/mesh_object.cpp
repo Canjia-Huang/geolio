@@ -11,7 +11,6 @@
 #include <geogram_gfx/third_party/imgui/imgui.h>
 #include <geogram/image/image.h>
 #include <geogram/image/image_library.h>
-#include <geogram/mesh/mesh_geometry.h>
 #include <geogram/mesh/mesh_io.h>
 #include <geogram_gfx/GLUP/GLUP.h>
 // glupPrivateVertex*()/glupPrivateTexCoord*(): the immediate-mode entry points
@@ -21,6 +20,7 @@
 #include <geogram_gfx/basic/GL.h>
 #include <geolio/geobox/file_dialog.h>
 #include <geolio/geobox/light_shader.h>
+#include <geolio/geobox/object/vertex_position.h>
 #include <geolio/geobox/scene_light.h>
 
 #include "geolio/common/log.h"
@@ -1128,22 +1128,22 @@ namespace geolio::geobox
         double* xyzmin,
         double* xyzmax
         ) const {
-        if (mesh_.vertices.dimension() == 2) {
-            for(GEO::coord_index_t c = 0; c < 2; c++) {
-                xyzmin[c] = GEO::Numeric::max_float64();
-                xyzmax[c] = GEO::Numeric::min_float64();
-            }
-            xyzmin[2] = 0;
-            xyzmax[2] = 0;
-            for(const GEO::vec2& p: mesh_.vertices.points<2>()) {
-                for(GEO::coord_index_t c = 0; c < 2; c++) {
-                    xyzmin[c] = std::min(xyzmin[c], p[c]);
-                    xyzmax[c] = std::max(xyzmax[c], p[c]);
-                }
+        // The vertices are read one by one rather than through GeoGram's
+        // get_bbox(), which requires three doubles per vertex: a 2-D mesh has no
+        // z, and the vertices read from a single precision file are floats (see
+        // mesh_vertex_position()).
+        for (GEO::coord_index_t c = 0; c < 3; ++c) {
+            xyzmin[c] = GEO::Numeric::max_float64();
+            xyzmax[c] = GEO::Numeric::min_float64();
+        }
+        for (GEO::index_t v = 0; v < mesh_.vertices.nb(); ++v) {
+            double p[3];
+            mesh_vertex_position(mesh_, v, p);
+            for (GEO::coord_index_t c = 0; c < 3; ++c) {
+                xyzmin[c] = std::min(xyzmin[c], p[c]);
+                xyzmax[c] = std::max(xyzmax[c], p[c]);
             }
         }
-        else
-            GEO::get_bbox(mesh_, xyzmin, xyzmax);
     }
 
     float MeshObject::bbox_diagonal(
@@ -1165,7 +1165,6 @@ namespace geolio::geobox
     bool MeshObject::check_validity(
         ) {
         const GEO::index_t VERTICES_NB = mesh_.vertices.nb();
-        const GEO::index_t DIM = mesh_.vertices.dimension();
 
         // The elements to remove are recorded while the mesh is scanned: the
         // dialog lets the user decide later (see draw_validity_dialog()), and
@@ -1177,11 +1176,15 @@ namespace geolio::geobox
         cells_to_delete_.assign(mesh_.cells.nb(), 0);
 
         // Vertices whose coordinates are not finite: they poison every
-        // computation that reads them (bounding box, normals, ...).
+        // computation that reads them (bounding box, normals, ...). Every
+        // coordinate of the store is checked, whatever the precision it is
+        // stored in and whatever their number (see mesh_vertex_coordinate()).
+        const GEO::index_t dimension = mesh_.vertices.dimension();
         for (const auto& v : mesh_.vertices) {
-            const auto p = mesh_.vertices.point_ptr(v);
-            for (GEO::index_t d = 0; d < DIM; ++d) {
-                if (std::isnan(p[d]) || std::isinf(p[d])) {
+            for (GEO::index_t d = 0; d < dimension; ++d) {
+                const double coordinate =
+                    mesh_vertex_coordinate(mesh_, v, GEO::coord_index_t(d));
+                if (std::isnan(coordinate) || std::isinf(coordinate)) {
                     ++invalid_counts_.vertices;
                     vertices_to_delete_[v] = 1;
                     break;
@@ -1561,22 +1564,12 @@ namespace geolio::geobox
 
         glupBegin(GLUP_SPHERES);
         {
-            const bool single_precision = mesh_.vertices.single_precision();
-            const GEO::coord_index_t dim = mesh_.vertices.dimension();
             const GEO::index_t nb = mesh_.vertices.nb();
             for (GEO::index_t v = 0; v < nb; ++v) {
-                double p[3] = {0.0, 0.0, 0.0};
-                if (single_precision) {
-                    const float* pp =
-                        mesh_.vertices.single_precision_point_ptr(v);
-                    for (GEO::coord_index_t c = 0; c < dim && c < 3; ++c)
-                        p[c] = static_cast<double>(pp[c]);
-                }
-                else {
-                    const double* pp = mesh_.vertices.point_ptr(v);
-                    for (GEO::coord_index_t c = 0; c < dim && c < 3; ++c)
-                        p[c] = pp[c];
-                }
+                // The missing coordinates of a 2-D mesh are 0, as in every pass
+                // that emits a vertex (see mesh_vertex_position()).
+                double p[3];
+                mesh_vertex_position(mesh_, v, p);
                 if (textured) {
                     switch (marker_texture_dim) {
                     case 1:
@@ -1844,10 +1837,13 @@ namespace geolio::geobox
             for (const GEO::index_t c1 : mesh_.facets.corners(f)) {
                 const GEO::index_t c2 =
                     mesh_.facets.next_corner_around_facet(f, c1);
-                glupPrivateVertex3dv(
-                    mesh_.vertices.point_ptr(mesh_.facet_corners.vertex(c1)));
-                glupPrivateVertex3dv(
-                    mesh_.vertices.point_ptr(mesh_.facet_corners.vertex(c2)));
+                // Every vertex goes through draw_vertex(), as in the pass of
+                // MeshGfx this one stands for: the position of a vertex is not
+                // always three coordinates -- a 2-D mesh stores two, and reading
+                // a third one would take the x coordinate of the next vertex --
+                // and the store may be in single precision.
+                draw_vertex(mesh_.facet_corners.vertex(c1));
+                draw_vertex(mesh_.facet_corners.vertex(c2));
             }
         }
         glupEnd();
@@ -2320,19 +2316,9 @@ namespace geolio::geobox
         const GEO::index_t v,
         double* p
         ) const {
-        // 2-D meshes have no z coordinate (see get_bbox()).
-        const GEO::coord_index_t dim = mesh_.vertices.dimension();
-        p[0] = p[1] = p[2] = 0.0;
-        if (mesh_.vertices.single_precision()) {
-            const float* q = mesh_.vertices.single_precision_point_ptr(v);
-            for (GEO::coord_index_t c = 0; c < dim && c < 3; ++c)
-                p[c] = static_cast<double>(q[c]);
-        }
-        else {
-            const double* q = mesh_.vertices.point_ptr(v);
-            for (GEO::coord_index_t c = 0; c < dim && c < 3; ++c)
-                p[c] = q[c];
-        }
+        // 2-D meshes have no z coordinate (see get_bbox()), and the store may be
+        // in single precision (see mesh_vertex_position()).
+        mesh_vertex_position(mesh_, v, p);
     }
 
     void MeshObject::draw_attribute_as_tex_coord(

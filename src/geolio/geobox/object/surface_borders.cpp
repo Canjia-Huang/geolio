@@ -10,6 +10,8 @@
 #include <geogram_gfx/GLUP/GLUP.h>
 #include <geogram_gfx/GLUP/GLUP_private.h>
 
+#include "geolio/geobox/object/vertex_position.h"
+
 namespace geolio::geobox
 {
     namespace
@@ -270,13 +272,9 @@ void main() {
         std::vector<GLfloat> ends;
         ends.reserve(POSITION_DIMENSION * edges_.size());
 
-        // The z coordinate of a 2-D mesh does not exist in the vertex store
-        // (see MeshObject::get_vertex_position()).
-        const GEO::coord_index_t dimension =
-            mesh.vertices.dimension() < POSITION_DIMENSION
-                ? mesh.vertices.dimension()
-                : GEO::coord_index_t(POSITION_DIMENSION);
-
+        // The z coordinate of a 2-D mesh does not exist in the vertex store, and
+        // the store may be in single precision: the positions are read the way
+        // every pass reads them (see mesh_vertex_position()).
         for (GEO::index_t e = 0; e < edges_.size(); e += 2) {
             const GEO::index_t v1 = edges_[e];
             const GEO::index_t v2 = edges_[e + 1];
@@ -287,9 +285,10 @@ void main() {
             if (v1 >= mesh.vertices.nb() || v2 >= mesh.vertices.nb())
                 continue;
             for (const GEO::index_t v : {v1, v2}) {
-                const double* p = mesh.vertices.point_ptr(v);
+                double p[3];
+                mesh_vertex_position(mesh, v, p);
                 for (GEO::coord_index_t c = 0; c < POSITION_DIMENSION; ++c)
-                    ends.push_back(c < dimension ? GLfloat(p[c]) : 0.0f);
+                    ends.push_back(GLfloat(p[c]));
             }
         }
 

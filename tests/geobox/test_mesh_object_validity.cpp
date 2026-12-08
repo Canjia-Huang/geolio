@@ -189,6 +189,56 @@ namespace geolio::test
     }
 
     /**
+     * @brief The coordinates of the vertices are checked whatever the precision
+     *        they are stored in and whatever their number.
+     * @details A mesh read from a single precision .geogram file stores floats
+     *          (see GEO::MeshVertices::single_precision()), and the vertices of
+     *          a 2-D mesh have no z. The check reads them through
+     *          mesh_vertex_coordinate(): a store that has no doubles cannot be
+     *          read as an array of doubles, which is what it did -- and a valid
+     *          mesh was then reported as holding garbage, if it was drawn at
+     *          all.
+     */
+    TEST(MeshObjectValidityTest, ChecksADimensionlessSinglePrecisionMesh) {
+        GEO::Mesh mesh;
+        make_valid_mesh(mesh);
+        mesh.vertices.set_dimension(2);
+        mesh.vertices.set_single_precision();
+        ASSERT_TRUE(mesh.vertices.single_precision());
+        ASSERT_EQ(mesh.vertices.dimension(), 2u);
+
+        TestValidityMeshObject object(mesh);
+
+        EXPECT_FALSE(object.counts().any());
+        EXPECT_FALSE(object.dialog_pending());
+        EXPECT_TRUE(object.check_validity());
+        EXPECT_TRUE(object.renderable());
+    }
+
+    /**
+     * @brief A coordinate that is not finite is found in a 2-D single precision
+     *        mesh too.
+     * @details The check has to see the coordinates the mesh actually has: a
+     *          NaN stored as a float is a NaN, and the pass that draws the mesh
+     *          with it cannot be repaired by rounding.
+     */
+    TEST(MeshObjectValidityTest, FindsTheInvalidVerticesOfASinglePrecisionMesh) {
+        GEO::Mesh mesh;
+        make_valid_mesh(mesh);
+        mesh.vertices.set_dimension(2);
+        mesh.vertices.set_single_precision();
+        float* p = mesh.vertices.single_precision_point_ptr(1);
+        p[0] = std::numeric_limits<float>::quiet_NaN();
+
+        TestValidityMeshObject object(mesh);
+
+        EXPECT_EQ(object.counts().vertices, 1);
+        EXPECT_TRUE(object.dialog_pending());
+        EXPECT_FALSE(object.check_validity());
+        EXPECT_FALSE(object.renderable());
+    }
+
+    /**
      * @brief The warning dialog can be drawn, and does not dismiss itself.
      * @details Drawn headlessly (no renderer): what matters is that the widgets
      *          are laid out and that the dialog stays due until the user
