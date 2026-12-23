@@ -11,7 +11,7 @@
 #include <geolio/common/log.h>
 #include <geolio/common/parse_filepath.h>
 #include <geolio/io/fra_io.h>
-#include <geolio/MIQ/miq_interface.h>
+#include <geolio/MIQ/miq.h>
 
 using namespace geolio;
 
@@ -32,7 +32,8 @@ int main(int argc, char* argv[]) {
     std::string in_cross_filepath;
     std::string out_mesh_filepath;
     std::string out_cross_filepath;
-    MIQParameters params;
+    double scale = 30.0;
+    bool snap_boundary = true;
     double snap_sharp_feature = 180;
 
     /*== App ======================================================================================================= */
@@ -69,15 +70,15 @@ int main(int argc, char* argv[]) {
 
     app.add_option(
         "--scale,-s",
-        params.scale,
+        scale,
         "Global scaling factor for the gradient; controls quad resolution."
-        )->default_val(params.scale);
+        )->default_val(scale);
 
     app.add_flag(
         "--snap-bdy,!--relax-bdy",
-        params.snap_boundary,
+        snap_boundary,
         "Specify whether the integer grid parameterization is aligned with the open boundary (if any)."
-        )->default_val(params.snap_boundary);
+        )->default_val(snap_boundary);
 
     app.add_option(
         "--snap-feature",
@@ -98,8 +99,6 @@ int main(int argc, char* argv[]) {
     if (!out_cross_filepath.empty()) {
         if (std::filesystem::is_directory(out_cross_filepath))
             out_cross_filepath += "/" + model_name + "_miq.fra";
-
-        params.output_cross = true;
     }
 
     LOG::DEBUG("===== Parse parameters =====");
@@ -107,8 +106,8 @@ int main(int argc, char* argv[]) {
     LOG::DEBUG("in_cross_filepath: {}", in_cross_filepath);
     LOG::DEBUG("out_mesh_filepath: {}", out_mesh_filepath);
     LOG::DEBUG("out_cross_filepath: {}", out_cross_filepath);
-    LOG::DEBUG("scale: {}", params.scale);
-    LOG::DEBUG("snap_to_boundary: {}", params.snap_boundary);
+    LOG::DEBUG("scale: {}", scale);
+    LOG::DEBUG("snap_to_boundary: {}", snap_boundary);
     LOG::DEBUG("snap_sharp_feature: {}", snap_sharp_feature);
     LOG::DEBUG("============================");
 
@@ -146,12 +145,10 @@ int main(int argc, char* argv[]) {
         }
 
         LOG::INFO("Loaded cross: #F: {}, #N: {}.", cross.size()/(3*vectors_nb_per_facet), vectors_nb_per_facet);
-
-        params.cross = cross.data();
-        params.vectors_nb_per_facet = vectors_nb_per_facet;
     }
 
     /* Recognition sharp features */
+    std::vector<std::vector<int>> hard_features;
     if (snap_sharp_feature < 180) {
         if (mesh.vertices.dimension() > 2) {
             const double limit_angle = M_PI - snap_sharp_feature*M_PI/180.0;
@@ -177,7 +174,7 @@ int main(int argc, char* argv[]) {
                         if (const auto angle = GEO::Geom::angle(f_normal, nf_normal);
                             angle > limit_angle
                             ) { // sharp
-                            params.hard_features.push_back({static_cast<int>(f), static_cast<int>(lv)});
+                            hard_features.push_back({static_cast<int>(f), static_cast<int>(lv)});
 
                             added_fc[mesh.facets.corner(f, lv)] = true;
                             const auto nlv = mesh.facets.find_vertex(nf, mesh.facets.vertex(f, (lv+1)%3));
@@ -188,7 +185,7 @@ int main(int argc, char* argv[]) {
                 }
             }
 
-            LOG::INFO("Recognition {} sharp feature edges.", params.hard_features.size());
+            LOG::INFO("Recognition {} sharp feature edges.", hard_features.size());
         }
         else
             LOG::WARN("The snap feature only supports 3D meshes; the current mesh is 2D, so it is skipped.");
@@ -206,10 +203,13 @@ int main(int argc, char* argv[]) {
             mesh_fc_uv.create_vector_attribute(mesh.facet_corners.attributes(), "tex_coord", 2);
     }
 
-    if (mesh.vertices.dimension() == 2)
-        miq<2>(mesh, mesh_fc_uv, params);
-    else
-        miq<3>(mesh, mesh_fc_uv, params);
+    MixedIntegerQuadrangulation miq(mesh, mesh_fc_uv);
+    miq.scale = scale;
+    miq.snap_boundary = snap_boundary;
+    miq.hard_features = hard_features;
+    if (!cross.empty())
+        miq.initialize_cross_field(vectors_nb_per_facet, cross.data());
+    miq.compute();
 
     /* Output */
     if (!out_mesh_filepath.empty()) {
@@ -219,7 +219,9 @@ int main(int argc, char* argv[]) {
             LOG::INFO("Saved mesh file: {}", out_mesh_filepath);
     }
     if (!out_cross_filepath.empty()) {
-        if (!fra_save(out_cross_filepath, params.out_vectors_nb_per_facet, params.out_cross))
+        std::vector<double> out_cross;
+        miq.get_cross_field(out_cross);
+        if (!fra_save(out_cross_filepath, 2, out_cross))
             LOG::ERROR("Could not save fra file: {}", out_cross_filepath);
         else
             LOG::INFO("Saved fra file: {}", out_cross_filepath);

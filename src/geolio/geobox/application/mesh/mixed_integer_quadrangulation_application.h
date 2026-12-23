@@ -7,7 +7,7 @@
 #include <geolio/geobox/application/base_application.h>
 #include <geolio/geobox/object/mesh_object.h>
 #include <geolio/common/log.h>
-#include <geolio/MIQ/miq_interface.h>
+#include <geolio/MIQ/miq.h>
 
 namespace geolio::geobox
 {
@@ -84,28 +84,27 @@ namespace geolio::geobox
                 mesh_fc_uv.create_vector_attribute(mesh.facet_corners.attributes(), "tex_coord", 2);
             assert(mesh_fc_uv.is_bound());
 
-            geolio::MIQParameters params;
+            MixedIntegerQuadrangulation miq(mesh, mesh_fc_uv);
+            miq.scale = scale_;
+            miq.snap_boundary = snap_boundary_;
+
+            const bool output_cross = !use_precomputed_frame_field_;
             if (use_precomputed_frame_field_) {
                 const auto directional_object = selected_directional_object_.lock();
                 if (directional_object != nullptr) {
-                    params.cross = directional_object->frames();
-                    params.vectors_nb_per_facet = directional_object->vectors_nb_per_element();
+                    miq.initialize_cross_field(
+                        directional_object->vectors_nb_per_element(),
+                        directional_object->frames());
                 }
             }
-            else
-                params.output_cross = true;
-            params.scale = scale_;
-            params.snap_boundary = snap_boundary_;
-
-            if (mesh.vertices.dimension() == 2)
-                miq<2>(mesh, mesh_fc_uv, params);
-            else
-                miq<3>(mesh, mesh_fc_uv, params);
+            miq.compute();
 
             /* Create directional object */
-            if (params.output_cross) {
+            if (output_cross) {
+                std::vector<double> out_cross;
+                miq.get_cross_field(out_cross);
                 const auto directional_object = std::make_shared<DirectionalObject>(
-                    "cross field", "", 2, params.out_cross);
+                    "cross field", "", 2, out_cross);
 
                 // The cross field lives on the facets it was computed on: an
                 // unattached field has nothing to be drawn on and stays invisible

@@ -4,7 +4,7 @@
 //
 #ifdef GEOLIO_ENABLE_MIQ
 #include <gtest/gtest.h>
-#include <geolio/MIQ/miq_interface.h>
+#include <geolio/MIQ/miq.h>
 #include <geogram/mesh/mesh_frame_field.h>
 #include "../utils.h"
 
@@ -34,7 +34,6 @@ namespace geolio::test
 
         GEO::Mesh mesh;
         GEO::Attribute<double> mesh_fc_uv;
-        MIQParameters params;
     };
 
     class MIQExampleTest : public MIQTest {
@@ -46,7 +45,8 @@ namespace geolio::test
     };
 
     TEST_F(MIQExampleTest, nrosy) {
-        miq<3>(mesh, mesh_fc_uv, params);
+        MixedIntegerQuadrangulation miq(mesh, mesh_fc_uv);
+        miq.compute();
         save_results();
     }
 
@@ -54,10 +54,9 @@ namespace geolio::test
         GEO::FrameField cross_field;
         cross_field.create_from_surface_mesh(mesh, false);
 
-        params.cross = cross_field.frames().data();
-        params.vectors_nb_per_facet = 3;
-
-        miq<3>(mesh, mesh_fc_uv, params);
+        MixedIntegerQuadrangulation miq(mesh, mesh_fc_uv);
+        miq.initialize_cross_field(3, cross_field.frames().data());
+        miq.compute();
         save_results();
     }
 
@@ -99,13 +98,14 @@ namespace geolio::test
     };
 
     TEST_F(MIQOpenBoundaryExampleTest, boundary_on_integer_grid) {
-        params.snap_boundary = true;
-        miq<3>(mesh, mesh_fc_uv, params);
+        MixedIntegerQuadrangulation miq(mesh, mesh_fc_uv);
+        miq.snap_boundary = true;
+        miq.compute();
         check_boundary(true);
         save_results("_snap");
 
-        params.snap_boundary = false;
-        miq<3>(mesh, mesh_fc_uv, params);
+        miq.snap_boundary = false;
+        miq.compute();
         check_boundary(false);
         save_results("_wo_snap");
     }
