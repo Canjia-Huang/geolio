@@ -205,8 +205,9 @@ int main(int argc, char* argv[]) {
 
     MixedIntegerQuadrangulation miq(mesh, mesh_fc_uv);
     miq.scale = scale;
-    miq.snap_boundary = snap_boundary;
     miq.hard_features = hard_features;
+    if (snap_boundary)
+        miq.set_snap_boundary();
     if (!cross.empty())
         miq.initialize_cross_field(vectors_nb_per_facet, cross.data());
     miq.compute();

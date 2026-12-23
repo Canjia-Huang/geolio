@@ -86,7 +86,8 @@ namespace geolio::geobox
 
             MixedIntegerQuadrangulation miq(mesh, mesh_fc_uv);
             miq.scale = scale_;
-            miq.snap_boundary = snap_boundary_;
+            if (snap_boundary_)
+                miq.set_snap_boundary();
 
             const bool output_cross = !use_precomputed_frame_field_;
             if (use_precomputed_frame_field_) {

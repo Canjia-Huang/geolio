@@ -92,22 +92,27 @@ namespace geolio::test
                     << "every boundary edge should lie on an integer grid line";
             } else {
                 EXPECT_LT(nb_grid_aligned, nb_boundary_edges)
-                    << "without snap_boundary the boundary is expected to miss the grid";
+                    << "without set_snap_boundary() the boundary is expected to miss the grid";
             }
         }
     };
 
     TEST_F(MIQOpenBoundaryExampleTest, boundary_on_integer_grid) {
-        MixedIntegerQuadrangulation miq(mesh, mesh_fc_uv);
-        miq.snap_boundary = true;
-        miq.compute();
-        check_boundary(true);
-        save_results("_snap");
-
-        miq.snap_boundary = false;
-        miq.compute();
-        check_boundary(false);
-        save_results("_wo_snap");
+        {
+            MixedIntegerQuadrangulation miq(mesh, mesh_fc_uv);
+            miq.set_snap_boundary();
+            miq.compute();
+            check_boundary(true);
+            save_results("_snap");
+        }
+        {
+            // A fresh instance: set_snap_boundary() only appends boundary edges to the
+            // hard features, so snapping can only be turned off by not calling it.
+            MixedIntegerQuadrangulation miq(mesh, mesh_fc_uv);
+            miq.compute();
+            check_boundary(false);
+            save_results("_wo_snap");
+        }
     }
 }
 #endif

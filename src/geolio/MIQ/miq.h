@@ -78,6 +78,16 @@ namespace geolio
             }
         }
 
+        void set_snap_boundary(
+            ) {
+            for (const auto& f : mesh_.facets) {
+                for (GEO::index_t lv = 0; lv < 3; ++lv) {
+                    if (mesh_.facets.adjacent(f, lv) == GEO::NO_FACET)
+                        hard_features.push_back({static_cast<int>(f), static_cast<int>(lv)});
+                }
+            }
+        }
+
         void compute(
             ) {
             if (PD1_.rows() != mesh_.facets.nb())
@@ -97,8 +107,7 @@ namespace geolio
                 DoRound,
                 SingularityRound,
                 round_vertices,
-                hard_features,
-                snap_boundary);
+                hard_features);
 
             for (const auto& f : mesh_.facets) {
                 for (GEO::index_t lv = 0; lv < 3; ++lv) {
@@ -127,14 +136,6 @@ namespace geolio
         std::vector<int> round_vertices = std::vector<int>();
         /// (facet, local edge) pairs defining hard features to snap to integer grid lines.
         std::vector<std::vector<int>> hard_features = std::vector<std::vector<int>>();
-        /// Whether open boundary edges are snapped to integer grid lines (default true).
-        ///
-        /// For a mesh with open boundaries the boundary is a natural cut, so MIQ needs no
-        /// seam constraint along it; without this flag the boundary is however only driven
-        /// by the Poisson energy and ends up at arbitrary real coordinates, i.e. the integer
-        /// grid crosses the boundary wherever it wants. With the flag the boundary becomes a
-        /// staircase of integer grid lines, so quads can be extracted right up to the border.
-        bool snap_boundary = true;
 
         void get_cross_field(std::vector<double>& crosses) {
             crosses.resize(6*mesh_.facets.nb());
