@@ -1,7 +1,8 @@
 if(COMMAND geolio_begin_file)
     geolio_begin_file()
 endif()
-set(CURRENT_LIB_NAME ${PROJECT_NAME}_tests)
+
+set(GEOLIO_TESTS_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
 
 ########################################################################################################################
 # googletest
@@ -21,92 +22,120 @@ set(gtest_force_shared_crt ON CACHE BOOL "" FORCE)
 add_subdirectory("${PROJECT_SOURCE_DIR}/third_party/googletest"
         "${CMAKE_BINARY_DIR}/third_party/googletest-build")
 
-########################################################################################################################
-# Build tests
-########################################################################################################################
-file(GLOB SOURCE_FILES
-        ${CMAKE_CURRENT_SOURCE_DIR}/*.cpp
-        ${CMAKE_CURRENT_SOURCE_DIR}/common/*.cpp
-        ${CMAKE_CURRENT_SOURCE_DIR}/directional/*.cpp
-        ${CMAKE_CURRENT_SOURCE_DIR}/geobox/*.cpp
-        ${CMAKE_CURRENT_SOURCE_DIR}/high_order/*.cpp
-        ${CMAKE_CURRENT_SOURCE_DIR}/io/*.cpp
-        ${CMAKE_CURRENT_SOURCE_DIR}/local_operation_optimization/*.cpp
-        ${CMAKE_CURRENT_SOURCE_DIR}/LpCVT/*.cpp
-        ${CMAKE_CURRENT_SOURCE_DIR}/mesh/*.cpp
-        ${CMAKE_CURRENT_SOURCE_DIR}/MIQ/*.cpp
-        ${CMAKE_CURRENT_SOURCE_DIR}/motorcycle/*.cpp
-)
-
-add_executable(${CURRENT_LIB_NAME}
-        ${SOURCE_FILES})
-
-# Keep the test executable in build/tests (its own subdirectory), overriding the
-# global build/bin set in the top-level CMakeLists.txt.
-set_target_properties(${CURRENT_LIB_NAME} PROPERTIES
-        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
-
-target_link_libraries(${CURRENT_LIB_NAME}
-        ${PROJECT_NAME}::geolio
-        GTest::gtest_main
-)
-
-add_compile_definitions(TEST_DATA_PATH="${CMAKE_CURRENT_SOURCE_DIR}/data/")
-
-if(WIN32)
-    # gtest_discover_tests() runs the test executable directly at build time to
-    # enumerate tests, without any PATH augmentation, so every DLL it needs at
-    # runtime must sit next to the executable (Windows searches the exe
-    # directory first).
-    add_custom_command(TARGET ${CURRENT_LIB_NAME} POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            "$<TARGET_FILE:${PROJECT_NAME}>"
-            "$<TARGET_FILE_DIR:${CURRENT_LIB_NAME}>"
-        COMMENT "Copying geolio.dll to test directory"
-    )
-    # geolio.dll (and thus the test executable) depends not only on geogram.dll
-    # but - through the geobox component - also on geogram_gfx.dll and its own
-    # runtime dependencies (e.g. glfw.dll). Copy the whole geogram DLL set
-    # instead of just geogram.dll.
-    if(GEOGRAM_DLL)
-        get_filename_component(GEOGRAM_DLL_DIR "${GEOGRAM_DLL}" DIRECTORY)
-        file(GLOB GEOGRAM_RUNTIME_DLLS "${GEOGRAM_DLL_DIR}/*.dll")
-        if(GEOGRAM_RUNTIME_DLLS)
-            add_custom_command(TARGET ${CURRENT_LIB_NAME} POST_BUILD
-                COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                    ${GEOGRAM_RUNTIME_DLLS}
-                    "$<TARGET_FILE_DIR:${CURRENT_LIB_NAME}>"
-                COMMENT "Copying geogram runtime DLLs to test directory"
-            )
-        endif()
-    endif()
-endif()
-
 include(GoogleTest)
 
-# Test enumeration runs the test executable with --gtest_list_tests, which only
-# needs the DLLs to load (gtest returns before the test environments run), but on
-# Windows that first launch of a freshly linked Geolio_tests.exe is not cheap: it
-# loads Geolio.dll plus the geogram Debug DLL set copied above while the file cache
-# is still cold and Defender is scanning those binaries for the first time. CMake's
-# default discovery timeout is 5 seconds, and when that launch loses the race
-# discovery kills the process and fails the *build* with
-#
-#   Error running test executable.
-#     Result: Process terminated due to timeout
-#
-# even though the test list itself is perfectly fine (observed on the nightly
-# Windows Debug job, while the same commit passed the regular Windows Debug job).
-# Two guards against that false negative:
-#
-#   DISCOVERY_TIMEOUT 120 - a cold first launch is allowed to take its time.
-#   DISCOVERY_MODE PRE_TEST - enumeration happens at ctest time instead of during
-#     the post-build step, so a slow launch can no longer fail the build; the list
-#     is cached next to the executable and only re-generated when it changes.
-gtest_discover_tests(${CURRENT_LIB_NAME}
-        DISCOVERY_TIMEOUT 120
-        DISCOVERY_MODE PRE_TEST
+# The custom gtest main (global Geogram/spdlog environments) is shared by every
+# per-module test executable.
+add_library(Geolio_test_main OBJECT main.cpp)
+target_link_libraries(Geolio_test_main PRIVATE
+        Geolio::geolio
+        GTest::gtest
 )
+
+add_compile_definitions(TEST_DATA_PATH="${GEOLIO_TESTS_DIR}/data/")
+
+########################################################################################################################
+# Per-module test executables
+########################################################################################################################
+# Each tests/<module>/CMakeLists.txt builds its own executable (linking the
+# Geolio::geolio aggregate plus the shared test main) and decides whether the
+# module is enabled by checking whether Geolio::<module> exists.
+function(geolio_configure_test_target target)
+    # Keep the test executables in build/tests, overriding the global build/bin
+    # set in the top-level CMakeLists.txt.
+    set_target_properties(${target} PROPERTIES
+            RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tests"
+    )
+
+    if(WIN32)
+        # gtest_discover_tests() runs the test executable directly at build time to
+        # enumerate tests, without any PATH augmentation, so every DLL it needs at
+        # runtime must sit next to the executable (Windows searches the exe
+        # directory first).
+        add_custom_command(TARGET ${target} POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "$<TARGET_FILE:${PROJECT_NAME}>"
+                "$<TARGET_FILE_DIR:${target}>"
+            COMMENT "Copying geolio.dll to test directory"
+        )
+        # Geolio.dll (and thus the test executable) depends not only on geogram.dll
+        # but - through the geobox component - also on geogram_gfx.dll and its own
+        # runtime dependencies (e.g. glfw.dll). Copy the whole geogram DLL set
+        # instead of just geogram.dll.
+        if(GEOGRAM_DLL)
+            get_filename_component(GEOGRAM_DLL_DIR "${GEOGRAM_DLL}" DIRECTORY)
+            file(GLOB GEOGRAM_RUNTIME_DLLS "${GEOGRAM_DLL_DIR}/*.dll")
+            if(GEOGRAM_RUNTIME_DLLS)
+                add_custom_command(TARGET ${target} POST_BUILD
+                    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                        ${GEOGRAM_RUNTIME_DLLS}
+                        "$<TARGET_FILE_DIR:${target}>"
+                    COMMENT "Copying geogram runtime DLLs to test directory"
+                )
+            endif()
+        endif()
+    endif()
+
+    # Test enumeration runs the test executable with --gtest_list_tests, which only
+    # needs the DLLs to load (gtest returns before the test environments run), but on
+    # Windows that first launch of a freshly linked test binary is not cheap: it
+    # loads Geolio.dll plus the geogram Debug DLL set copied above while the file
+    # cache is still cold and Defender is scanning those binaries for the first time.
+    # CMake's default discovery timeout is 5 seconds, and when that launch loses the
+    # race discovery kills the process and fails the *build* with
+    #
+    #   Error running test executable.
+    #     Result: Process terminated due to timeout
+    #
+    # even though the test list itself is perfectly fine (observed on the nightly
+    # Windows Debug job, while the same commit passed the regular Windows Debug job).
+    # Two guards against that false negative:
+    #
+    #   DISCOVERY_TIMEOUT 120 - a cold first launch is allowed to take its time.
+    #   DISCOVERY_MODE PRE_TEST - enumeration happens at ctest time instead of during
+    #     the post-build step, so a slow launch can no longer fail the build; the list
+    #     is cached next to the executable and only re-generated when it changes.
+    gtest_discover_tests(${target}
+            DISCOVERY_TIMEOUT 120
+            DISCOVERY_MODE PRE_TEST
+    )
+endfunction()
+
+function(geolio_add_module_tests module)
+    set(target "${PROJECT_NAME}_tests_${module}")
+    file(GLOB_RECURSE sources CONFIGURE_DEPENDS
+            "${CMAKE_CURRENT_SOURCE_DIR}/*.cpp")
+    if(NOT sources)
+        message(FATAL_ERROR "geolio_add_module_tests(${module}): no test sources found")
+    endif()
+    add_executable(${target} ${sources})
+    target_link_libraries(${target} PRIVATE
+            Geolio::geolio
+            Geolio_test_main
+            GTest::gtest
+    )
+    geolio_configure_test_target(${target})
+endfunction()
+
+# Dependency-level tests have no module directory of their own.
+add_executable(${PROJECT_NAME}_tests_deps test_deps.cpp)
+target_link_libraries(${PROJECT_NAME}_tests_deps PRIVATE
+        Geolio::geolio
+        Geolio_test_main
+        GTest::gtest
+)
+geolio_configure_test_target(${PROJECT_NAME}_tests_deps)
+
+add_subdirectory(common)
+add_subdirectory(mesh)
+add_subdirectory(directional)
+add_subdirectory(LpCVT)
+add_subdirectory(high_order)
+add_subdirectory(io)
+add_subdirectory(motorcycle)
+add_subdirectory(local_operation_optimization)
+add_subdirectory(geobox)
+add_subdirectory(MIQ)
 
 if(COMMAND geolio_end_file)
     geolio_end_file()

@@ -26,26 +26,14 @@ endif()
 option(GEOLIO_ENABLE_LBFGS_LITE "Build with the LBFGS-Lite header-only L-BFGS optimizer" OFF)
 
 # Use the CoMISo mixed-integer constrained solver (https://github.com/libigl/CoMISo)
-# as the backend of the MIQ pipeline. When ON, CoMISo is downloaded at configure
-# time via CMake FetchContent, built as a static library, linked into
-# geolio::third_party, and the GEOLIO_ENABLE_COMISO macro is defined for code
-# that consumes it.
-option(GEOLIO_ENABLE_COMISO "Build with the CoMISo mixed-integer constrained solver" OFF)
-
-# Build the Mixed-Integer Quadrangulation (MIQ) pipeline in src/geolio/miq. MIQ
-# needs both the CoMISo mixed-integer solver and libigl, so turning this ON forces
-# GEOLIO_ENABLE_COMISO ON below and makes libigl a hard requirement: an installed
-# libigl package is preferred, otherwise the header-only source tree in LIBIGL_DIR is
-# used instead (see cmake/libigl.cmake). Neither present is a configure error.
-option(GEOLIO_ENABLE_MIQ "Build the Mixed-Integer Quadrangulation (MIQ) pipeline" OFF)
-
-if(GEOLIO_ENABLE_MIQ)
-    # MIQ cannot be built without CoMISo, so it is not a free choice here. FORCE in
-    # the cache (rather than a plain set()) so the effective value is the one every
-    # subdirectory sees and the one CMakeCache.txt reports, even when the user passed
-    # -DGEOLIO_ENABLE_COMISO=OFF on the configure line.
-    set(GEOLIO_ENABLE_COMISO ON CACHE BOOL "Build with the CoMISo mixed-integer constrained solver" FORCE)
-endif()
+# as the backend of the MIQ pipeline. When ON, the MIQ module in src/geolio/MIQ is
+# built as well: its CMakeLists.txt fetches CoMISo via FetchContent, resolves
+# libigl (see cmake/libigl.cmake), and defines the GEOLIO_ENABLE_COMISO macro for
+# code that consumes it. Conversely, MIQ is not built when this is OFF. Turning it
+# ON makes libigl a hard requirement: an installed libigl package is preferred,
+# otherwise the header-only source tree in LIBIGL_DIR is used instead. Neither
+# present is a configure error.
+option(GEOLIO_ENABLE_COMISO "Build with the CoMISo mixed-integer constrained solver (also builds MIQ)" OFF)
 
 # Location of the Geogram source tree. Defaults to the GEOGRAM_DIR environment
 # variable; overridable at configure time with -DGEOGRAM_DIR=...

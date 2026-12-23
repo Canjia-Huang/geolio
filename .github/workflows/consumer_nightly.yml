@@ -183,7 +183,7 @@ jobs:
       # Install Dependency BLAS
       # ================================================================================================
 
-      # Needed because this job turns GEOLIO_ENABLE_MIQ ON, which forces GEOLIO_ENABLE_COMISO ON:
+      # Needed because this job turns GEOLIO_ENABLE_COMISO ON, which also builds MIQ:
       # CoMISo runs find_package(BLAS REQUIRED) on non-Apple UNIX. macOS links Accelerate and
       # Windows builds CoMISo with COMISO_NO_BLAS (see cmake/CoMISo.cmake), so this is Linux-only.
       - name: Install Dependency BLAS (Linux)
@@ -195,7 +195,7 @@ jobs:
       # ================================================================================================
 
       # libigl is header-only: igl::core is an INTERFACE target, so these steps only configure and
-      # copy headers, nothing is compiled. GEOLIO_ENABLE_MIQ consumes it through find_package(libigl),
+      # copy headers, nothing is compiled. The MIQ module (enabled by GEOLIO_ENABLE_COMISO) consumes it through find_package(libigl),
       # i.e. the installed-package path - the one an external consumer can rely on. (LIBIGL_DIR,
       # the no-install fallback in cmake/libigl.cmake, covers source-tree builds instead.)
       # The per-OS consumer workflows do not install libigl: they build the default configuration,
@@ -371,10 +371,10 @@ jobs:
 
       # The optional features default to OFF (see geolio's top-level CMakeLists.txt). This job
       # switches all three ON, which is what distinguishes it from the per-OS consumer workflows:
-      # GEOLIO_ENABLE_MIQ forces GEOLIO_ENABLE_COMISO ON, so MIQ, CoMISo and LBFGS-Lite are all
+      # GEOLIO_ENABLE_COMISO also builds MIQ, so MIQ, CoMISo and LBFGS-Lite are all
       # compiled, linked and covered by the test suite from a submodule checkout.
       - name: Configure consumer
-        run: cmake -B consumer/build -S consumer -DCMAKE_BUILD_TYPE=Release -DGEOLIO_ENABLE_LBFGS_LITE=ON -DGEOLIO_ENABLE_COMISO=ON -DGEOLIO_ENABLE_MIQ=ON
+        run: cmake -B consumer/build -S consumer -DCMAKE_BUILD_TYPE=Release -DGEOLIO_ENABLE_LBFGS_LITE=ON -DGEOLIO_ENABLE_COMISO=ON
 
       # Explicit job count: a bare `--parallel` is unbounded and starts one compiler per
       # ready target instead of one per core. bash and nproc (coreutils) are present on

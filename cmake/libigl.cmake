@@ -3,7 +3,7 @@ if(COMMAND geolio_begin_file)
 endif()
 
 # libigl (https://github.com/libigl/libigl) is header-only, so there are two ways to
-# make its <igl/...> headers available to src/geolio/miq, tried in this order:
+# make its <igl/...> headers available to src/geolio/MIQ, tried in this order:
 #
 #  1. An installed libigl CMake package. find_package() in CONFIG mode only looks for
 #     a libigl-config.cmake file, which libigl generates and `cmake --install` places
@@ -17,9 +17,10 @@ endif()
 # Either way LIBIGL_TARGET ends up naming a target carrying libigl's include
 # directory, so third_party/CMakeLists.txt links it without caring which path won.
 #
-# Only GEOLIO_ENABLE_MIQ pulls this in, and ending up with neither is a hard error:
+# Only GEOLIO_ENABLE_COMISO pulls this in (it also builds MIQ), and ending up with
+# neither is a hard error:
 # configuring without libigl would otherwise survive until the compiler hit
-# "igl/local_basis.h: No such file or directory" in src/geolio/miq/miq.cpp.
+# "igl/local_basis.h: No such file or directory" in src/geolio/MIQ/miq.cpp.
 # QUIET + explicit messages rather than REQUIRED, so the hints below are what the user
 # reads instead of CMake's generic "could not find a package configuration file"
 # boilerplate.
@@ -41,11 +42,11 @@ if(libigl_FOUND)
     else()
         message(FATAL_ERROR
                 "libigl was found at ${libigl_DIR}, but it defines neither igl::core nor\n"
-                "igl::igl_core, so GEOLIO_ENABLE_MIQ cannot use it. The package looks\n"
+                "igl::igl_core, so GEOLIO_ENABLE_COMISO (MIQ) cannot use it. The package looks\n"
                 "incomplete or was built from a non-standard libigl.\n"
                 "Reinstall libigl, or point -DLIBIGL_DIR=<libigl-src> at a libigl source\n"
                 "tree to use the headers directly, or build without MIQ using\n"
-                "-DGEOLIO_ENABLE_MIQ=OFF.")
+                "-DGEOLIO_ENABLE_COMISO=OFF.")
     endif()
 
     # libigl installs its version file as LibiglConfigVersion.cmake, which CMake does
@@ -78,7 +79,7 @@ elseif(LIBIGL_DIR)
                 "\n"
                 "Either fix LIBIGL_DIR, or install libigl and point libigl_DIR at its\n"
                 "package config directory, or build without MIQ:\n"
-                "    cmake -S . -B <build> -DGEOLIO_ENABLE_MIQ=OFF")
+                "    cmake -S . -B <build> -DGEOLIO_ENABLE_COMISO=OFF")
     endif()
 
     # Stand-in for libigl's igl::core: header-only, so an INTERFACE target carrying the
@@ -99,7 +100,7 @@ elseif(LIBIGL_DIR)
     message(STATUS "libigl package not found; using header-only source tree in ${LIBIGL_INCLUDE_DIR}")
 else()
     message(FATAL_ERROR
-            "GEOLIO_ENABLE_MIQ is ON, but libigl could not be found.\n"
+            "GEOLIO_ENABLE_COMISO is ON (so MIQ is being built), but libigl could not be found.\n"
             "\n"
             "libigl is header-only, so no install is strictly required -- but it has to be\n"
             "reachable in one of these two ways.\n"
@@ -118,7 +119,7 @@ else()
             "   package is named `libigl` while its config directory is named `igl`.\n"
             "\n"
             "Or build without MIQ:\n"
-            "    cmake -S . -B <build> -DGEOLIO_ENABLE_MIQ=OFF")
+            "    cmake -S . -B <build> -DGEOLIO_ENABLE_COMISO=OFF")
 endif()
 
 if(COMMAND geolio_end_file)

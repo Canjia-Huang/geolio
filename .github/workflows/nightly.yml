@@ -176,7 +176,7 @@ jobs:
 
       # == Install Dependency BLAS ====================================================================================
 
-      # CoMISo - fetched by GEOLIO_ENABLE_COMISO, which GEOLIO_ENABLE_MIQ forces ON -
+      # CoMISo - fetched by GEOLIO_ENABLE_COMISO, which also builds MIQ -
       # runs find_package(BLAS REQUIRED) on non-Apple UNIX. macOS links Accelerate and
       # Windows needs no BLAS package, so this is Linux-only.
       - name: Install Dependency BLAS (Linux)
@@ -186,7 +186,7 @@ jobs:
       # == Install Dependency libigl ==================================================================================
 
       # libigl is header-only: igl::core is an INTERFACE target, so these steps only
-      # configure and copy headers, nothing is compiled. GEOLIO_ENABLE_MIQ consumes it
+      # configure and copy headers, nothing is compiled. The MIQ module (enabled by GEOLIO_ENABLE_COMISO) consumes it
       # through find_package(libigl).
       #
       # libigl is pinned to the tag v2.5.0, so the installed prefix cannot change between
@@ -340,7 +340,7 @@ jobs:
       # The optional features default to OFF (see CMakeLists.txt); CI switches all
       # three on explicitly so each one is compiled and covered by the test suite.
       - name: Configure CMake
-        run: cmake -B build -DCMAKE_BUILD_TYPE=${{ matrix.build_type }} -DGEOLIO_ENABLE_LBFGS_LITE=ON -DGEOLIO_ENABLE_COMISO=ON -DGEOLIO_ENABLE_MIQ=ON
+        run: cmake -B build -DCMAKE_BUILD_TYPE=${{ matrix.build_type }} -DGEOLIO_ENABLE_LBFGS_LITE=ON -DGEOLIO_ENABLE_COMISO=ON
 
       # `--parallel` is given an explicit job count on purpose: without one CMake hands
       # GNU Make a bare `-j`, which starts one compiler per ready target rather than one

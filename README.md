@@ -42,10 +42,9 @@ cmake --build build --config Release --parallel
 
 | Option                     | Default                      | Description                                                          |
 |----------------------------|------------------------------|----------------------------------------------------------------------|
-| `GEOLIO_BUILD_TESTS`       | `ON` (`OFF` as a submodule)  | Build `Geolio_tests`                                                 |
+| `GEOLIO_BUILD_TESTS`       | `ON` (`OFF` as a submodule)  | Build per-module tests (`Geolio_tests_<module>`)                     |
 | `GEOLIO_ENABLE_LBFGS_LITE` | `OFF`                        | LBFGS-Lite optimizer, fetched at configure time                      |
-| `GEOLIO_ENABLE_COMISO`     | `OFF`                        | CoMISo solver and BLAS, fetched at configure time                    |
-| `GEOLIO_ENABLE_MIQ`        | `OFF`                        | MIQ pipeline; forces `GEOLIO_ENABLE_COMISO=ON` and requires libigl   |
+| `GEOLIO_ENABLE_COMISO`     | `OFF`                        | CoMISo solver, BLAS and the MIQ pipeline (needs libigl)              |
 
 ## Using Geolio as a submodule
 

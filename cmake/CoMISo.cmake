@@ -45,7 +45,7 @@ message(STATUS "CoMISo fetched at ${comiso_SOURCE_DIR}")
 #     allow 'register' storage class specifier [-Wregister]"), GCC warns, and MSVC 14.51
 #     fails with "C2760: syntax error: 'register' was unexpected here". Earlier revisions
 #     therefore needed -Wno-register here and a matching suppression on the miq sources
-#     (see src/geolio/CMakeLists.txt); neither suppression ever helped MSVC.
+#     (see the MIQ module's CMakeLists.txt); neither suppression ever helped MSVC.
 #  2. gmm_real_part.h used std::divides<T> without including <functional>, the header that
 #     declares it -- upstream gmm in getfem carries that include today, the vendored 4.2
 #     copy predates it. It went unnoticed while <complex> dragged <functional> in, but MSVC
