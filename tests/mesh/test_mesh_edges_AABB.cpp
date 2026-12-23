@@ -4,7 +4,7 @@
 //
 #include <geogram/mesh/mesh_io.h>
 #include <gtest/gtest.h>
-#include <geolio/common/mesh_edges_AABB.h>
+#include <geolio/mesh/mesh_edges_AABB.h>
 #include "../utils.h"
 
 namespace geolio::test
