@@ -60,7 +60,7 @@ namespace geolio
          * entries must be inverses. Boundary entries are ignored.
          * Leave empty to infer rotations from the frames or the meta-mesh.
          */
-        std::vector<int> matchings;
+        std::vector<GEO::index_t> matchings;
         /**
          * @brief Optional boundary coordinate per directed facet, indexed like @ref matchings.
          *
@@ -132,7 +132,7 @@ namespace geolio
          * @param[in] face_matchings Directed rotation indices, or empty for closest-frame matching.
          * @return Diagnostics after validating the corner coordinates.
          */
-        Result solve_impl(std::span<const double> frames, std::span<const int> face_matchings);
+        Result solve_impl(std::span<const double> frames, std::span<const GEO::index_t> face_matchings);
 
         /// Borrowed tetrahedral domain.
         const GEO::Mesh& mesh_;

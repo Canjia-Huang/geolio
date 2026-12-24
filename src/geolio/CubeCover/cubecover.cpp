@@ -11,13 +11,18 @@
 namespace geolio {
 
     namespace {
+        using GEO::index_t;
         using Mat = Eigen::Matrix3d;
         using Vec = Eigen::Vector3d;
         using Sparse = Eigen::SparseMatrix<double>;
         using Triplet = Eigen::Triplet<double>;
-        using Row = std::map<int,double>;
-        using Triangle = std::array<int,3>;
-        using Edge = std::array<int,2>;
+        using Row = std::map<index_t,double>;
+        using Triangle = std::array<index_t,3>;
+        using Edge = std::array<index_t,2>;
+
+        // Eigen uses signed storage indices. Each tet contributes 12 corner
+        // coordinates and at most 6 gap variables on average (3 per shared face).
+        constexpr index_t max_tets = std::numeric_limits<Sparse::StorageIndex>::max()/18;
 
         /**
          * @brief Checks an input invariant.
@@ -35,11 +40,11 @@ namespace geolio {
          * @return The corresponding orientation-preserving signed permutation.
          * @throws std::invalid_argument If @p id is outside [0, 23].
          */
-        Mat rotation(int id) {
-            require(id >= 0 && id < 24, "Invalid CubeCover matching");
+        Mat rotation(index_t id) {
+            require(id < OCTAHEDRAL_ROTATIONS_3D.size(), "Invalid CubeCover matching");
             Mat r;
-            for (int i=0; i<3; ++i)
-                for (int j=0; j<3; ++j)
+            for (index_t i=0; i<3; ++i)
+                for (index_t j=0; j<3; ++j)
                     r(i,j) = OCTAHEDRAL_ROTATIONS_3D[id](i,j);
             return r;
         }
@@ -53,7 +58,7 @@ namespace geolio {
         Mat closest(const Mat& a, const Mat& b) {
             Mat best = Mat::Identity();
             double score = std::numeric_limits<double>::infinity();
-            for (int i=0; i<24; ++i) {
+            for (index_t i=0; i<24; ++i) {
                 Mat r = rotation(i);
                 double d = (r*a-b).squaredNorm();
                 if (d < score) {
@@ -66,7 +71,7 @@ namespace geolio {
 
         /// Incidences and chart transition of a triangular face.
         struct Face {
-            int a = -1, b = -1; // directed facet ids
+            index_t a = GEO::NO_FACET, b = GEO::NO_FACET; // directed facet ids
             Mat r = Mat::Identity();
             bool tree = false;
 
@@ -75,7 +80,7 @@ namespace geolio {
              * @param[in] cell Source tetrahedron of an interior face.
              * @return Rotation from @p cell to its neighbor.
              */
-            Mat from(int cell) const {
+            Mat from(index_t cell) const {
                 if (a/4 == cell) return r;
                 return r.transpose();
             }
@@ -84,7 +89,7 @@ namespace geolio {
              * @param[in] cell Either incident tetrahedron.
              * @return The opposite tetrahedron index.
              */
-            int other(int cell) const { return a/4 == cell ? b/4 : a/4; }
+            index_t other(index_t cell) const { return a/4 == cell ? b/4 : a/4; }
         };
 
         /// Target frame, barycentric gradients and unsigned volume for one tetrahedron.
@@ -100,7 +105,7 @@ namespace geolio {
          * @param[in] i Column index.
          * @param[in] value Increment to the coefficient.
          */
-        void add(Row& row, int i, double value) {
+        void add(Row& row, index_t i, double value) {
             if (std::abs(row[i] += value) < 1e-12) row.erase(i);
         }
 
@@ -111,12 +116,12 @@ namespace geolio {
          * @param[out] free Initially empty list receiving the original indices of independent variables.
          * @return Matrix P mapping reduced coordinates y to feasible full coordinates x = P*y.
          */
-        Sparse reduction(const std::vector<Row>& equations, const std::vector<int>& priority,
-                         std::vector<int>& free) {
-            int n = int(priority.size());
+        Sparse reduction(const std::vector<Row>& equations, const std::vector<index_t>& priority,
+                         std::vector<index_t>& free) {
+            const index_t n = static_cast<index_t>(priority.size());
             std::vector<Row> basis(n);
             std::vector<bool> used(n);
-            std::vector<int> order;
+            std::vector<index_t> order;
             for (Row row : equations) {
                 while (!row.empty()) {
                     auto it = std::find_if(row.begin(),row.end(),[&](auto v){return used[v.first];});
@@ -139,8 +144,8 @@ namespace geolio {
                 basis[i] = std::move(row);
                 order.push_back(i);
             }
-            for (int i=0; i<n; ++i) if (!used[i]) {
-                basis[i][int(free.size())] = 1;
+            for (index_t i=0; i<n; ++i) if (!used[i]) {
+                basis[i][static_cast<index_t>(free.size())] = 1;
                 free.push_back(i);
             }
             for (auto it=order.rbegin(); it!=order.rend(); ++it) {
@@ -150,7 +155,7 @@ namespace geolio {
                 basis[*it] = std::move(out);
             }
             std::vector<Triplet> entries;
-            for (int i=0; i<n; ++i)
+            for (index_t i=0; i<n; ++i)
                 for (auto [j,v] : basis[i]) entries.emplace_back(i,j,v);
             Sparse p(n,free.size());
             p.setFromTriplets(entries.begin(),entries.end());
@@ -185,7 +190,7 @@ namespace geolio {
          * @param[in] i Corner index in [0, 7].
          * @return Unit-cube coordinates with X in the least significant bit.
          */
-        Vec unit_corner(int i) {
+        Vec unit_corner(index_t i) {
             return Vec(i&1,(i>>1)&1,(i>>2)&1);
         }
 
@@ -205,14 +210,14 @@ namespace geolio {
             const double tol = 1e-11*(hi-lo).norm();
             if ((p.array()<lo.array()-tol).any() || (p.array()>hi.array()+tol).any()) return false;
             Vec u = Vec::Constant(0.5);
-            for (int iter=0; iter<30; ++iter) {
+            for (index_t iter=0; iter<30; ++iter) {
                 Vec residual = Vec::Zero();
                 Mat jac = Mat::Zero();
-                for (int i=0; i<8; ++i) {
+                for (index_t i=0; i<8; ++i) {
                     Vec signs = 2*unit_corner(i)-Vec::Ones();
                     Vec w = Vec::Constant(0.5)+signs.cwiseProduct(u-Vec::Constant(0.5));
                     residual += w.prod()*(hex[i]-p);
-                    for (int j=0; j<3; ++j)
+                    for (index_t j=0; j<3; ++j)
                         jac.col(j) += signs[j]*w[(j+1)%3]*w[(j+2)%3]*(hex[i]-p);
                 }
                 if (!(jac.determinant()>1e-14*std::pow(jac.norm(),3))) return false;
@@ -233,15 +238,15 @@ namespace geolio {
          * @return Index of the compatible rotation with the smallest frame discrepancy.
          * @throws std::invalid_argument If no rotation preserves the shared corner differences.
          */
-        int meta_rotation(const GEO::Mesh& meta, int a, int b, const Mat& source, const Mat& target) {
+        index_t meta_rotation(const GEO::Mesh& meta, index_t a, index_t b, const Mat& source, const Mat& target) {
             std::vector<std::pair<Vec,Vec>> common;
-            for (int i=0; i<8; ++i)
-                for (int j=0; j<8; ++j)
+            for (index_t i=0; i<8; ++i)
+                for (index_t j=0; j<8; ++j)
                     if (meta.cells.vertex(a,i)==meta.cells.vertex(b,j))
                         common.emplace_back(unit_corner(i),unit_corner(j));
-            int id = -1;
+            index_t id = GEO::NO_INDEX;
             double best = std::numeric_limits<double>::infinity();
-            for (int i=0; i<24; ++i) {
+            for (index_t i=0; i<24; ++i) {
                 Mat r = rotation(i);
                 bool compatible = true;
                 for (const auto& [x,y] : common)
@@ -252,7 +257,7 @@ namespace geolio {
                     best = score;
                 }
             }
-            require(id>=0,"Incompatible meta-mesh charts");
+            require(id!=GEO::NO_INDEX,"Incompatible meta-mesh charts");
             return id;
         }
     } // namespace
@@ -260,7 +265,7 @@ namespace geolio {
     CubeCover::Result CubeCover::solve(const GEO::Attribute<double>& frames) {
         require(frames.is_bound() && frames.dimension()==9 && frames.size()==mesh_.cells.nb(),
                 "Expected nine frame components per cell");
-        return solve(std::span<const double>(frames.data(),9*frames.size()));
+        return solve(std::span<const double>(frames.data(),std::size_t(9)*frames.size()));
     }
 
     CubeCover::Result CubeCover::solve(std::span<const double> frames) {
@@ -268,9 +273,10 @@ namespace geolio {
     }
 
     CubeCover::Result CubeCover::solve_impl(std::span<const double> frames,
-                                            std::span<const int> face_matchings) {
+                                            std::span<const index_t> face_matchings) {
         const auto& cells = mesh_.cells;
-        const int n = int(cells.nb());
+        const index_t n = cells.nb();
+        require(n <= max_tets, "CubeCover system exceeds the sparse index range");
         require(n>0 && cells.are_simplices() && mesh_.vertices.dimension()==3,
                 "Expected a nonempty 3D tetrahedral mesh");
         require(mesh_cc_uvw_.is_bound() && mesh_cc_uvw_.dimension()==3 &&
@@ -280,25 +286,25 @@ namespace geolio {
         require((face_matchings.empty() || face_matchings.size()==4*cells.nb()) &&
                 (boundary_axes.empty() || boundary_axes.size()==4*cells.nb()),
                 "Expected four facet entries per cell");
-        auto point = [&](int v) {
+        auto point = [&](index_t v) {
             const auto p = mesh_.vertices.point(v);
             return Vec(p[0],p[1],p[2]);
         };
-        auto dof = [&](int t,int v,int k) {
-            for (int i=0; i<4; ++i)
-                if (int(cells.vertex(t,i))==v) return 12*t+3*i+k;
+        auto dof = [&](index_t t,index_t v,index_t k) {
+            for (index_t i=0; i<4; ++i)
+                if (cells.vertex(t,i)==v) return 12*t+3*i+k;
             throw std::logic_error("Invalid face incidence");
         };
         std::vector<Tet> tets(n);
         std::map<Triangle,Face> faces;
-        std::map<Edge,std::vector<int>> stars;
+        std::map<Edge,std::vector<index_t>> stars;
         double volume = 0;
-        for (int t=0; t<n; ++t) {
+        for (index_t t=0; t<n; ++t) {
             auto& tet = tets[t];
             tet.frame = Eigen::Map<const Mat>(frames.data()+9*t).transpose();
             require(tet.frame.allFinite() && tet.frame.determinant()>0,"Invalid frame");
             Mat e;
-            for (int i=0; i<3; ++i)
+            for (index_t i=0; i<3; ++i)
                 e.col(i) = point(cells.vertex(t,i+1))-point(cells.vertex(t,0));
             double det = std::abs(e.determinant());
             require(e.allFinite() && std::isfinite(det) && det>1e-14*std::pow(e.norm(),3),
@@ -307,15 +313,15 @@ namespace geolio {
             volume += tet.volume;
             tet.grad.rightCols<3>() = e.inverse().transpose();
             tet.grad.col(0) = -tet.grad.rightCols<3>().rowwise().sum();
-            for (int i=0; i<4; ++i) {
+            for (index_t i=0; i<4; ++i) {
                 Triangle tri;
-                for (int j=0; j<3; ++j) tri[j] = cells.facet_vertex(t,i,j);
+                for (index_t j=0; j<3; ++j) tri[j] = cells.facet_vertex(t,i,j);
                 std::sort(tri.begin(),tri.end());
                 auto& f = faces[tri];
-                require(f.b<0,"Non-manifold face");
-                (f.a<0 ? f.a : f.b) = 4*t+i;
-                for (int j=0; j<i; ++j) {
-                    Edge edge{int(cells.vertex(t,i)),int(cells.vertex(t,j))};
+                require(f.b==GEO::NO_FACET,"Non-manifold face");
+                (f.a==GEO::NO_FACET ? f.a : f.b) = 4*t+i;
+                for (index_t j=0; j<i; ++j) {
+                    Edge edge{cells.vertex(t,i),cells.vertex(t,j)};
                     std::sort(edge.begin(),edge.end());
                     stars[edge].push_back(t);
                 }
@@ -324,11 +330,11 @@ namespace geolio {
 
         std::vector<std::vector<Face*>> adj(n);
         std::vector<Row> constraints;
-        std::vector<int> priority(12*n,0);
+        std::vector<index_t> priority(12*n,0);
         for (auto& [tri,f] : faces) {
-            int a = f.a/4;
-            if (f.b>=0) {
-                int b = f.b/4;
+            index_t a = f.a/4;
+            if (f.b!=GEO::NO_FACET) {
+                index_t b = f.b/4;
                 if (face_matchings.empty()) f.r = closest(tets[a].frame,tets[b].frame);
                 else {
                     f.r = rotation(face_matchings[f.a]);
@@ -337,18 +343,21 @@ namespace geolio {
                 adj[a].push_back(&f);
                 adj[b].push_back(&f);
             } else if (align_boundary) {
-                int k = -1;
+                index_t k;
                 if (boundary_axes.empty()) {
                     Vec normal = (point(tri[1])-point(tri[0])).cross(point(tri[2])-point(tri[0]));
                     Vec scores = (tets[a].frame.rowwise().normalized()*normal).cwiseAbs();
                     scores.maxCoeff(&k);
-                } else k = boundary_axes[f.a];
-                require(k>=-1 && k<3,"Invalid boundary axis");
-                if (k<0) continue;
-                int base = dof(a,tri[0],k);
+                } else {
+                    const int axis = boundary_axes[f.a];
+                    if (axis == -1) continue;
+                    require(axis >= 0 && axis < 3,"Invalid boundary axis");
+                    k = static_cast<index_t>(axis);
+                }
+                index_t base = dof(a,tri[0],k);
                 priority[base] = 2;
-                for (int j=1; j<3; ++j) {
-                    int id = dof(a,tri[j],k);
+                for (index_t j=1; j<3; ++j) {
+                    index_t id = dof(a,tri[j],k);
                     priority[id] = 2;
                     constraints.push_back({{base,1},{id,-1}});
                 }
@@ -359,24 +368,24 @@ namespace geolio {
         // Walk each edge link once. A path is a boundary link, a cycle carries
         // the holonomy of Eq. (5). Transport its fixed axis to each local chart.
         for (const auto& [edge,star] : stars) {
-            auto contains = [&](int t) {
-                for (int v : edge) {
-                    int j=0;
-                    while (j<4 && int(cells.vertex(t,j))!=v) ++j;
+            auto contains = [&](index_t t) {
+                for (index_t v : edge) {
+                    index_t j=0;
+                    while (j<4 && cells.vertex(t,j)!=v) ++j;
                     if (j==4) return false;
                 }
                 return true;
             };
-            std::map<int,Mat> transport;
-            std::queue<int> queue;
+            std::map<index_t,Mat> transport;
+            std::queue<index_t> queue;
             queue.push(star.front());
             transport[star.front()] = Mat::Identity();
             Mat loop = Mat::Identity();
             while (!queue.empty()) {
-                int t = queue.front();
+                index_t t = queue.front();
                 queue.pop();
                 for (auto f : adj[t]) {
-                    int u = f->other(t);
+                    index_t u = f->other(t);
                     if (!contains(u)) continue;
                     Mat next = f->from(t)*transport[t];
                     if (transport.emplace(u,next).second) queue.push(u);
@@ -386,50 +395,50 @@ namespace geolio {
             require(transport.size()==star.size(),"Disconnected edge link");
             if (loop==Mat::Identity()) continue;
             ++result.singular_edges;
-            int axis = 0;
+            index_t axis = 0;
             while (axis<3 && loop(axis,axis)!=1) ++axis;
             require(axis<3,"Singular edge has no fixed coordinate axis");
             for (const auto& [t,r] : transport)
-                for (int k=0; k<3; ++k) if (r(k,axis)==0)
-                    for (int v : edge) priority[dof(t,v,k)] = 2;
+                for (index_t k=0; k<3; ++k) if (r(k,axis)==0)
+                    for (index_t v : edge) priority[dof(t,v,k)] = 2;
         }
 
         // Set tree gaps to zero. Each component has three translation modes.
         // Choose a snapped origin per transported axis whenever possible.
         std::vector<bool> seen(n);
         std::vector<Mat> chart(n);
-        for (int root=0; root<n; ++root) if (!seen[root]) {
-            std::queue<int> queue;
+        for (index_t root=0; root<n; ++root) if (!seen[root]) {
+            std::queue<index_t> queue;
             queue.push(root);
             seen[root] = true;
             chart[root] = Mat::Identity();
-            int anchor[3] = {12*root,12*root+1,12*root+2};
+            index_t anchor[3] = {12*root,12*root+1,12*root+2};
             while (!queue.empty()) {
-                int t = queue.front();
+                index_t t = queue.front();
                 queue.pop();
-                for (int i=0; i<12; ++i) {
-                    int axis;
+                for (index_t i=0; i<12; ++i) {
+                    index_t axis;
                     chart[t].row(i%3).cwiseAbs().maxCoeff(&axis);
                     if (priority[12*t+i]>priority[anchor[axis]]) anchor[axis] = 12*t+i;
                 }
                 for (auto f : adj[t]) {
-                    int u = f->other(t);
+                    index_t u = f->other(t);
                     if (seen[u]) continue;
                     f->tree = seen[u] = true;
                     chart[u] = f->from(t)*chart[t];
                     queue.push(u);
                 }
             }
-            for (int id : anchor) constraints.push_back({{id,1}});
+            for (index_t id : anchor) constraints.push_back({{id,1}});
         }
         // Keep non-tree periods explicit, including cycles around handles.
-        for (const auto& [tri,f] : faces) if (f.b>=0) {
-            for (int k=0; k<3; ++k) {
-                int j;
+        for (const auto& [tri,f] : faces) if (f.b!=GEO::NO_FACET) {
+            for (index_t k=0; k<3; ++k) {
+                index_t j;
                 f.r.row(k).cwiseAbs().maxCoeff(&j);
-                int gap = int(priority.size());
+                const index_t gap = static_cast<index_t>(priority.size());
                 if (!f.tree) priority.push_back(1);
-                for (int v : tri) {
+                for (index_t v : tri) {
                     Row row{{dof(f.b/4,v,k),1},{dof(f.a/4,v,j),-f.r(k,j)}};
                     if (!f.tree) row[gap] = -1;
                     constraints.push_back(std::move(row));
@@ -437,16 +446,16 @@ namespace geolio {
             }
         }
 
-        std::vector<int> free;
+        std::vector<index_t> free;
         Sparse p = reduction(constraints,priority,free);
         std::vector<Triplet> entries;
         Eigen::VectorXd g(9*n);
-        for (int t=0; t<n; ++t) {
+        for (index_t t=0; t<n; ++t) {
             double weight = std::sqrt(tets[t].volume/volume);
-            for (int k=0; k<3; ++k) for (int j=0; j<3; ++j) {
-                int row = 9*t+3*k+j;
+            for (index_t k=0; k<3; ++k) for (index_t j=0; j<3; ++j) {
+                index_t row = 9*t+3*k+j;
                 g[row] = weight*scale*tets[t].frame(k,j);
-                for (int i=0; i<4; ++i)
+                for (index_t i=0; i<4; ++i)
                     entries.emplace_back(row,12*t+3*i+k,weight*tets[t].grad(j,i));
             }
         }
@@ -455,19 +464,19 @@ namespace geolio {
         Sparse reduced = d*p;
         Eigen::VectorXd y = fit(reduced,g);
         if (integer_grid) {
-            std::vector<int> continuous;
-            for (int i=0; i<y.size(); ++i) {
+            std::vector<index_t> continuous;
+            for (index_t i=0; i<free.size(); ++i) {
                 if (priority[free[i]]) y[i] = std::round(y[i]);
                 else continuous.push_back(i);
             }
             if (continuous.size()!=free.size() && !continuous.empty()) {
                 Sparse sub(g.size(),continuous.size());
-                for (int j=0; j<int(continuous.size()); ++j) {
+                for (index_t j=0; j<continuous.size(); ++j) {
                     sub.col(j) = reduced.col(continuous[j]);
                     y[continuous[j]] = 0;
                 }
                 Eigen::VectorXd z = fit(sub,g-reduced*y);
-                for (int j=0; j<z.size(); ++j) y[continuous[j]] = z[j];
+                for (index_t j=0; j<continuous.size(); ++j) y[continuous[j]] = z[j];
             }
         }
         Eigen::VectorXd x = p*y;
@@ -482,10 +491,10 @@ namespace geolio {
             check(residual);
         }
         if (integer_grid)
-            for (int i=0; i<x.size(); ++i) if (priority[i]) check(x[i]-std::round(x[i]));
+            for (index_t i=0; i<priority.size(); ++i) if (priority[i]) check(x[i]-std::round(x[i]));
         result.rms_error = (d*x-g).norm();
         result.min_determinant = std::numeric_limits<double>::infinity();
-        for (int t=0; t<n; ++t) {
+        for (index_t t=0; t<n; ++t) {
             Eigen::Map<const Eigen::Matrix<double,3,4>> uvw(x.data()+12*t);
             double det = (uvw*tets[t].grad.transpose()).determinant();
             if (!std::isfinite(det) || !std::isfinite(result.rms_error))
@@ -493,7 +502,7 @@ namespace geolio {
             result.min_determinant = std::min(result.min_determinant,det);
             if (det<=0) ++result.flipped_or_flat;
         }
-        for (int i=0; i<12*n; ++i) mesh_cc_uvw_[i] = x[i];
+        for (index_t i=0; i<12*n; ++i) mesh_cc_uvw_[i] = x[i];
         return result;
     }
 
@@ -502,47 +511,48 @@ namespace geolio {
         std::vector<Hex> hexes(meta.cells.nb());
         for (GEO::index_t h=0; h<meta.cells.nb(); ++h) {
             require(meta.cells.type(h)==GEO::MESH_HEX,"Meta-mesh must contain only hexes");
-            for (int j=0; j<8; ++j) {
+            for (index_t j=0; j<8; ++j) {
                 auto v = meta.vertices.point(meta.cells.vertex(h,j));
                 hexes[h][j] = Vec(v[0],v[1],v[2]);
             }
         }
         const auto& cells = mesh_.cells;
         require(cells.are_simplices() && mesh_.vertices.dimension()==3,"Expected tetrahedra");
-        std::vector<int> owner(cells.nb(),-1);
-        std::vector<double> frames(9*cells.nb());
+        require(cells.nb() <= max_tets, "CubeCover system exceeds the sparse index range");
+        std::vector<index_t> owner(cells.nb(),GEO::NO_CELL);
+        std::vector<double> frames(std::size_t(9)*cells.nb());
         for (GEO::index_t t=0; t<cells.nb(); ++t) {
             Vec center = Vec::Zero();
-            for (int j=0; j<4; ++j) {
+            for (index_t j=0; j<4; ++j) {
                 auto v = mesh_.vertices.point(cells.vertex(t,j));
                 center += 0.25*Vec(v[0],v[1],v[2]);
             }
             Mat frame;
-            for (int h=0; h<int(hexes.size()); ++h) if (sample(hexes[h],center,frame)) {
+            for (index_t h=0; h<hexes.size(); ++h) if (sample(hexes[h],center,frame)) {
                 owner[t] = h;
                 Eigen::Map<Mat>(frames.data()+9*t) = frame.transpose();
                 break;
             }
-            require(owner[t]>=0,"No valid enclosing meta-hex at tetrahedron barycenter");
+            require(owner[t]!=GEO::NO_CELL,"No valid enclosing meta-hex at tetrahedron barycenter");
         }
         if (!matchings.empty()) return solve(frames);
 
         // These matchings belong only to the current meta-mesh.
-        std::vector<int> generated(4*cells.nb());
-        std::map<Triangle,int> first;
-        for (int f=0; f<int(generated.size()); ++f) {
+        std::vector<index_t> generated(4*cells.nb());
+        std::map<Triangle,index_t> first;
+        for (index_t f=0; f<generated.size(); ++f) {
             Triangle tri;
-            for (int j=0; j<3; ++j) tri[j] = cells.facet_vertex(f/4,f%4,j);
+            for (index_t j=0; j<3; ++j) tri[j] = cells.facet_vertex(f/4,f%4,j);
             std::sort(tri.begin(),tri.end());
             auto [it,inserted] = first.emplace(tri,f);
             if (inserted) continue;
-            int g = it->second, a = g/4, b = f/4;
+            index_t g = it->second, a = g/4, b = f/4;
             if (owner[a]==owner[b]) continue;
-            int id = meta_rotation(meta,owner[a],owner[b],
+            index_t id = meta_rotation(meta,owner[a],owner[b],
                 Eigen::Map<const Mat>(frames.data()+9*a).transpose(),
                 Eigen::Map<const Mat>(frames.data()+9*b).transpose());
             generated[g] = id;
-            for (int j=0; j<24; ++j)
+            for (index_t j=0; j<24; ++j)
                 if (rotation(j)==rotation(id).transpose()) generated[f] = j;
         }
         return solve_impl(frames, generated);

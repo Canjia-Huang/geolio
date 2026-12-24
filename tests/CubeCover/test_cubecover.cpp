@@ -132,12 +132,16 @@ TEST_F(CubeCoverTest, SingularEdgeAndInverseMatching) {
         }
         throw std::logic_error("No seam");
     };
-    int forward = -1, backward = -1;
-    for (int i=0; i<24; ++i) {
+    index_t forward = NO_INDEX, backward = NO_INDEX;
+    for (index_t i=0; i<24; ++i) {
         auto r = geolio::OCTAHEDRAL_ROTATIONS_3D[i];
         if (r(2,2)==1 && r(1,0)==1) forward = i;
         if (r(2,2)==1 && r(1,0)==-1) backward = i;
     }
+    ASSERT_NE(forward, NO_INDEX);
+    ASSERT_NE(backward, NO_INDEX);
+    solver->matchings[seam(0)] = NO_INDEX;
+    EXPECT_THROW(run(),std::invalid_argument);
     solver->matchings[seam(0)] = forward;
     EXPECT_THROW(run(),std::invalid_argument);
     solver->matchings[seam(3)] = backward;
@@ -177,6 +181,8 @@ TEST_F(CubeCoverTest, RejectInvalidOptions) {
     EXPECT_THROW(run(),std::invalid_argument);
     solver->scale = 1;
     solver->boundary_axes = {3,3,3,3};
+    EXPECT_THROW(run(),std::invalid_argument);
+    solver->boundary_axes.assign(4,-2);
     EXPECT_THROW(run(),std::invalid_argument);
     solver->boundary_axes.clear();
     solver->matchings = {0};
@@ -298,7 +304,7 @@ TEST_F(CubeCoverTest, InstanceSettingsAndTemporaryMatchings) {
     EXPECT_NEAR(other.solve(frames).min_determinant,1,1e-10);
     solver->matchings.assign(4*mesh.cells.nb(),0);
     EXPECT_NEAR(solver->solve_meta_mesh(meta).min_determinant,3.375,1e-10);
-    EXPECT_EQ(solver->matchings,std::vector<int>(4*mesh.cells.nb(),0));
+    EXPECT_EQ(solver->matchings,std::vector<index_t>(4*mesh.cells.nb(),0));
 }
 
 TEST_F(CubeCoverTest, RegularLattice) {
