@@ -1,0 +1,1 @@
+geolio_add_module_tests(CubeCover)

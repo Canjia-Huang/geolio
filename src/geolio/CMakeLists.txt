@@ -34,15 +34,15 @@ target_include_directories(${CURRENT_LIB_NAME}
 add_subdirectory(common)
 add_subdirectory(CubeCover)
 add_subdirectory(directional)
-add_subdirectory(geobox)
+add_subdirectory(mesh) # Required before high_order, local_operation_optimization and motorcycle.
 add_subdirectory(geogram_plus)
 add_subdirectory(high_order)
 add_subdirectory(io)
 add_subdirectory(local_operation_optimization)
 add_subdirectory(LpCVT)
-add_subdirectory(mesh)
 add_subdirectory(MIQ)
 add_subdirectory(motorcycle)
+add_subdirectory(geobox) # Must follow io, directional, LpCVT, motorcycle, local_operation_optimization and optional MIQ.
 
 # Link every enabled module into the shared library.  PUBLIC keeps the modules'
 # usage requirements (include directories, feature macros, public third-party
