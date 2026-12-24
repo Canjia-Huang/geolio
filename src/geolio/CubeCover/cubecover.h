@@ -11,8 +11,30 @@
 
 namespace geolio
 {
+    /**
+     * @brief Computes a piecewise affine UVW parameterization of a tetrahedral mesh.
+     *
+     * Implements the frame-guided parameterization of Nieser, Reitebuch and Polthier,
+     * *CubeCover – Parameterization of 3D Volumes* (2011), Sections 3.1 and 3.2.
+     * Each tetrahedron has a local chart. Across an interior face, neighboring charts
+     * differ by a cube rotation and a constant translation. A geometric vertex can
+     * therefore have different UVW coordinates in different cells.
+     *
+     * Settings persist across calls. A successful solve replaces all corner coordinates.
+     * If validation or the numerical solve fails, the previous output is preserved.
+     * @warning Check Result::flipped_or_flat before using the map for mesh extraction.
+     */
     class CubeCover {
     public:
+        /**
+         * @brief Binds the input mesh and the destination of subsequent solves.
+         * @param[in] mesh Nonempty 3D tetrahedral mesh. Face adjacency is reconstructed
+         *                from vertex indices, so precomputed cell adjacency is optional.
+         * @param[out] mesh_cc_uvw Bound three-component attribute on @p mesh cell corners.
+         *                         Corner c stores its UVW triple starting at scalar index 3*c.
+         * @pre Both arguments must outlive this instance. Keep the attribute bound to
+         *      the same mesh throughout its lifetime.
+         */
         CubeCover(
             const GEO::Mesh& mesh,
             GEO::Attribute<double>& mesh_cc_uvw
@@ -24,38 +46,97 @@ namespace geolio
             assert(mesh_cc_uvw_.size() == mesh_.cell_corners.nb());
         }
 
-        struct Options {
-            double scale = 1.0; // inverse grid spacing
-            bool align_boundary = true;
-            bool integer_grid = true; // false stops after the continuous solve
-            // Optional arrays indexed by 4*cell + local facet. Matchings map
-            // this cell to its neighbor (OCTAHEDRAL_ROTATIONS_3D index).
-            // Boundary axes: 0..2, or -1 to leave a face unconstrained.
-            std::vector<int> matchings;
-            std::vector<int> boundary_axes;
-        };
+        /// Positive finite multiplier of target gradients. For unit frames, spacing is 1/scale.
+        double scale = 1.0;
+        /// Enforce a constant coordinate on each selected boundary triangle when true.
+        bool align_boundary = true;
+        /// Round independent integer variables and refit the rest. False keeps the continuous solution.
+        bool integer_grid = true;
+        /**
+         * @brief Optional directed face rotations, indexed by `4 * cell + local_facet`.
+         *
+         * Supply four entries per tetrahedron. Each interior entry indexes
+         * OCTAHEDRAL_ROTATIONS_3D and maps this chart to its neighbor. Opposite
+         * entries must be inverses. Boundary entries are ignored.
+         * Leave empty to infer rotations from the frames or the meta-mesh.
+         */
+        std::vector<int> matchings;
+        /**
+         * @brief Optional boundary coordinate per directed facet, indexed like @ref matchings.
+         *
+         * Use 0, 1 or 2 to hold U, V or W constant, or -1 to leave a triangle free.
+         * If empty, select the frame axis closest to the face normal up to sign.
+         * Interior entries are ignored. Disable @ref align_boundary to skip all boundary constraints.
+         */
+        std::vector<int> boundary_axes;
 
+        /// @brief Diagnostics for the final map, including any rounding and refitting.
         struct Result {
+            /// Number of interior edges with nonidentity rotation around their link.
             GEO::index_t singular_edges = 0;
+            /// Number of tetrahedra with nonpositive UVW Jacobian determinant.
             GEO::index_t flipped_or_flat = 0;
+            /// Minimum signed determinant of the physical-to-UVW Jacobian over all cells.
             double min_determinant = 0;
+            /// Volume-weighted RMS Frobenius norm of the gradient error against the scaled frames.
             double rms_error = 0;
+            /// Largest absolute equality residual, including distance to integers when enabled.
             double max_constraint_error = 0;
         };
 
-        // Three consecutive gradient vectors per tet (U,V,W). Both mesh and
-        // output must outlive this object. Output is in the input local axes.
-        Result solve(std::span<const double> frames, const Options& options);
-        Result solve(std::span<const double> frames) { return solve(frames, Options{}); }
+        /**
+         * @brief Fits the UVW gradients to a prescribed frame field.
+         * @param[in] frames Exactly nine doubles per tetrahedron in cell order. Each block
+         *                   contains the XYZ components of the U, V and W gradients as
+         *                   consecutive rows of a finite matrix with positive determinant.
+         * @return Diagnostics for the map written to the bound cell-corner attribute.
+         * @throws std::invalid_argument If the mesh, field, output binding, settings or
+         *         matching topology fail validation.
+         * @throws std::runtime_error If the reduced solve fails, a result is nonfinite
+         *         or a checked constraint residual exceeds 1e-7.
+         *
+         * The continuous stage minimizes the volume-weighted squared gradient error.
+         * With @ref integer_grid enabled, the second stage rounds independent seam,
+         * boundary and singularity variables and refits the remaining coordinates.
+         */
+        Result solve(std::span<const double> frames);
 
-        // Equivalently, a 9-component Geogram cell attribute.
-        Result solve(const GEO::Attribute<double>& frames, const Options& options);
+        /**
+         * @brief Fits a frame field stored as a Geogram cell attribute.
+         * @param[in] frames Bound nine-component attribute with one row-major frame per cell.
+         * @return Diagnostics for the resulting UVW map.
+         * @throws std::invalid_argument If the attribute or parameterization inputs are invalid.
+         * @throws std::runtime_error If the solve or residual checks fail.
+         * @see solve(std::span<const double>)
+         */
+        Result solve(const GEO::Attribute<double>& frames);
 
-        // Section 3.2: sample trilinear hex charts at tetrahedron barycenters.
-        Result solve_meta_mesh(const GEO::Mesh& meta, Options options);
+        /**
+         * @brief Derives frames from a coarse hexahedral mesh and fits the UVW map.
+         * @param[in] meta Nonempty 3D hexahedral mesh covering every tetrahedron barycenter.
+         * @return Diagnostics for the resulting UVW map.
+         * @throws std::invalid_argument If the inputs are invalid, a barycenter cannot be
+         *         mapped to a valid hex chart or the chart rotations are incompatible.
+         * @throws std::runtime_error If the solve or residual checks fail.
+         *
+         * At each barycenter, use the inverse Jacobian of the first valid trilinear
+         * hex map. Explicit @ref matchings take precedence. Inferred rotations are
+         * local to this call and do not change the instance settings.
+         */
+        Result solve_meta_mesh(const GEO::Mesh& meta);
 
     private:
+        /**
+         * @brief Assembles and solves the constrained gradient fit for both input paths.
+         * @param[in] frames Row-major gradient triples in tetrahedron order.
+         * @param[in] face_matchings Directed rotation indices, or empty for closest-frame matching.
+         * @return Diagnostics after validating the corner coordinates.
+         */
+        Result solve_impl(std::span<const double> frames, std::span<const int> face_matchings);
+
+        /// Borrowed tetrahedral domain.
         const GEO::Mesh& mesh_;
+        /// Borrowed destination for local chart coordinates.
         GEO::Attribute<double>& mesh_cc_uvw_;
     };
 }

@@ -3,6 +3,7 @@
 #include <gtest/gtest.h>
 #include <cmath>
 #include <limits>
+#include <optional>
 
 namespace {
 using namespace GEO;
@@ -10,11 +11,12 @@ using geolio::CubeCover;
 struct CubeCoverTest : testing::Test {
     Mesh mesh;
     Attribute<double> out;
-    CubeCover::Options options;
+    std::optional<CubeCover> solver;
     std::vector<double> frames;
 
     void setup() {
         out.create_vector_attribute(mesh.cell_corners.attributes(),"uvw",3);
+        solver.emplace(mesh,out);
         for (index_t t=0; t<mesh.cells.nb(); ++t)
             frames.insert(frames.end(),{1,0,0,0,1,0,0,0,1});
     }
@@ -30,7 +32,7 @@ struct CubeCoverTest : testing::Test {
         for (int i=0; i<6; ++i) mesh.cells.create_tet(0,ring[i],ring[i+1],7);
         setup();
     }
-    CubeCover::Result run() { return CubeCover(mesh,out).solve(frames,options); }
+    CubeCover::Result run() { return solver->solve(frames); }
     vec3 uv(int t,int v) {
         for (int j=0; j<4; ++j) if (int(mesh.cells.vertex(t,j))==v) {
             int i = 3*mesh.cells.corner(t,j);
@@ -53,9 +55,9 @@ TEST_F(CubeCoverTest, AffineFrameOnSkewTet) {
     tet();
     mesh.vertices.point(1) = vec3(2,0.3,0.1);
     mesh.vertices.point(2) = vec3(0.4,1.5,0.2);
-    options.align_boundary = false;
+    solver->align_boundary = false;
     frames = {2,1,0, 0,3,1, 0,0,4};
-    options.scale = 0.5;
+    solver->scale = 0.5;
     EXPECT_NEAR(run().min_determinant,3,1e-10);
     for (int i=1; i<4; ++i) {
         auto p = mesh.vertices.point(i);
@@ -66,11 +68,11 @@ TEST_F(CubeCoverTest, AffineFrameOnSkewTet) {
 
 TEST_F(CubeCoverTest, ContinuousThenSnap) {
     cube();
-    options.scale = 1.7;
-    options.integer_grid = false;
+    solver->scale = 1.7;
+    solver->integer_grid = false;
     EXPECT_LT(run().rms_error,1e-10);
     EXPECT_NEAR(uv(0,7).x-uv(0,0).x,1.7,1e-10);
-    options.integer_grid = true;
+    solver->integer_grid = true;
     EXPECT_NEAR(run().rms_error,std::sqrt(3.)*0.3,1e-10);
     for (int t=0; t<6; ++t)
         EXPECT_LT(length(uv(t,7)-uv(t,0)-vec3(2,2,2)),1e-10);
@@ -78,13 +80,13 @@ TEST_F(CubeCoverTest, ContinuousThenSnap) {
 
 TEST_F(CubeCoverTest, ExplicitBoundaryWithFreeInteriorVariables) {
     tet();
-    options.boundary_axes.assign(4,-1);
+    solver->boundary_axes.assign(4,-1);
     for (int f=0; f<4; ++f) {
         bool on_plane = true;
         for (int i=0; i<3; ++i) on_plane &= mesh.cells.facet_vertex(0,f,i)!=3;
-        if (on_plane) options.boundary_axes[f] = 2;
+        if (on_plane) solver->boundary_axes[f] = 2;
     }
-    options.scale = 1.3;
+    solver->scale = 1.3;
     EXPECT_LT(run().rms_error,1e-10);
     for (int i=0; i<3; ++i) EXPECT_NEAR(uv(0,i).z,0,1e-10);
     EXPECT_NEAR(uv(0,3).z,1.3,1e-10);
@@ -111,7 +113,7 @@ TEST_F(CubeCoverTest, IndependentComponents) {
         mesh.cells.create_tet(i,i+1,i+2,i+3);
     }
     setup();
-    options.align_boundary = false;
+    solver->align_boundary = false;
     EXPECT_LT(run().rms_error,1e-10);
 }
 
@@ -120,8 +122,8 @@ TEST_F(CubeCoverTest, SingularEdgeAndInverseMatching) {
         mesh.vertices.create_vertex(p);
     for (int i=0; i<4; ++i) mesh.cells.create_tet(0,1,i+2,2+(i+1)%4);
     setup();
-    options.align_boundary = false;
-    options.matchings.assign(16,0);
+    solver->align_boundary = false;
+    solver->matchings.assign(16,0);
     auto seam = [&](int t) {
         for (int f=0; f<4; ++f) {
             bool found = true;
@@ -136,9 +138,9 @@ TEST_F(CubeCoverTest, SingularEdgeAndInverseMatching) {
         if (r(2,2)==1 && r(1,0)==1) forward = i;
         if (r(2,2)==1 && r(1,0)==-1) backward = i;
     }
-    options.matchings[seam(0)] = forward;
+    solver->matchings[seam(0)] = forward;
     EXPECT_THROW(run(),std::invalid_argument);
-    options.matchings[seam(3)] = backward;
+    solver->matchings[seam(3)] = backward;
     auto result = run();
     EXPECT_EQ(result.singular_edges,1u);
     for (int t=0; t<4; ++t) {
@@ -153,7 +155,7 @@ TEST_F(CubeCoverTest, SingularEdgeAndInverseMatching) {
 
 TEST_F(CubeCoverTest, CollapsedGridReported) {
     cube();
-    options.scale = 0.2;
+    solver->scale = 0.2;
     EXPECT_EQ(run().flipped_or_flat,6u);
 }
 
@@ -171,13 +173,13 @@ TEST_F(CubeCoverTest, RejectMalformedFieldWithoutWriting) {
 
 TEST_F(CubeCoverTest, RejectInvalidOptions) {
     tet();
-    options.scale = 0;
+    solver->scale = 0;
     EXPECT_THROW(run(),std::invalid_argument);
-    options.scale = 1;
-    options.boundary_axes = {3,3,3,3};
+    solver->scale = 1;
+    solver->boundary_axes = {3,3,3,3};
     EXPECT_THROW(run(),std::invalid_argument);
-    options.boundary_axes.clear();
-    options.matchings = {0};
+    solver->boundary_axes.clear();
+    solver->matchings = {0};
     EXPECT_THROW(run(),std::invalid_argument);
 }
 
@@ -204,7 +206,7 @@ TEST_F(CubeCoverTest, ResolveInteriorAfterRounding) {
         mesh.cells.create_tet(8,side,side+a+b,side+b);
     }
     setup();
-    options.scale = 1.8;
+    solver->scale = 1.8;
     auto r = run();
     EXPECT_NEAR(r.min_determinant,8,1e-8);
     EXPECT_LT(length(uv(0,8)-uv(0,0)-vec3(0.8,1.1,1.2)),1e-9);
@@ -215,8 +217,8 @@ TEST_F(CubeCoverTest, MetaMeshScale) {
     Mesh meta;
     for (int i=0; i<8; ++i) meta.vertices.create_vertex(vec3(2*(i&1),(i>>1)&1,(i>>2)&1));
     meta.cells.create_hex(0,1,2,3,4,5,6,7);
-    options.integer_grid = false;
-    auto r = CubeCover(mesh,out).solve_meta_mesh(meta,options);
+    solver->integer_grid = false;
+    auto r = solver->solve_meta_mesh(meta);
     EXPECT_LT(r.rms_error,1e-10);
     EXPECT_NEAR(r.min_determinant,0.5,1e-10);
     EXPECT_LT(length(uv(0,7)-uv(0,0)-vec3(0.5,1,1)),1e-10);
@@ -227,7 +229,7 @@ TEST_F(CubeCoverTest, OutOfMetaMesh) {
     Mesh meta;
     for (int i=0; i<8; ++i) meta.vertices.create_vertex(vec3(3+(i&1),(i>>1)&1,(i>>2)&1));
     meta.cells.create_hex(0,1,2,3,4,5,6,7);
-    EXPECT_THROW(CubeCover(mesh,out).solve_meta_mesh(meta,options),std::invalid_argument);
+    EXPECT_THROW(solver->solve_meta_mesh(meta),std::invalid_argument);
 }
 
 TEST_F(CubeCoverTest, VolumeWeightedTangentialFit) {
@@ -236,7 +238,7 @@ TEST_F(CubeCoverTest, VolumeWeightedTangentialFit) {
     mesh.cells.create_tet(0,1,2,3);
     mesh.cells.create_tet(0,2,1,4);
     setup();
-    options.align_boundary = false;
+    solver->align_boundary = false;
     frames[9] = 3;
     auto r = run();
     EXPECT_NEAR(r.rms_error,std::sqrt(0.75),1e-10);
@@ -254,8 +256,8 @@ TEST_F(CubeCoverTest, RotatedMetaCharts) {
         meta.vertices.create_vertex(vec3(x,i&1,i>>1));
     meta.cells.create_hex(0,4,1,5,2,6,3,7);
     meta.cells.create_hex(8,9,4,5,10,11,6,7);
-    options.align_boundary = false;
-    auto r = CubeCover(mesh,out).solve_meta_mesh(meta,options);
+    solver->align_boundary = false;
+    auto r = solver->solve_meta_mesh(meta);
     EXPECT_LT(r.rms_error,1e-10);
     EXPECT_LT(length(uv(1,4)-uv(1,0)-vec3(0,-1,0)),1e-10);
 }
@@ -265,9 +267,8 @@ TEST_F(CubeCoverTest, GeogramCellFrameAttribute) {
     Attribute<double> field;
     field.create_vector_attribute(mesh.cells.attributes(),"frames",9);
     std::copy(frames.begin(),frames.end(),field.data());
-    CubeCover solver(mesh,out);
-    EXPECT_LT(solver.solve(field,options).rms_error,1e-10);
-    EXPECT_THROW(solver.solve(out,options),std::invalid_argument);
+    EXPECT_LT(solver->solve(field).rms_error,1e-10);
+    EXPECT_THROW(solver->solve(out),std::invalid_argument);
 }
 
 TEST_F(CubeCoverTest, NonAffineTrilinearChart) {
@@ -276,10 +277,28 @@ TEST_F(CubeCoverTest, NonAffineTrilinearChart) {
     // (u,v,w) -> (u,v,w*(1+u*v)), evaluated at x=y=z=1/4.
     for (int i=0; i<8; ++i) meta.vertices.create_vertex(vec3(i&1,(i>>1)&1,i==7 ? 2 : i>>2));
     meta.cells.create_hex(0,1,2,3,4,5,6,7);
-    options.align_boundary = false;
-    auto r = CubeCover(mesh,out).solve_meta_mesh(meta,options);
+    solver->align_boundary = false;
+    auto r = solver->solve_meta_mesh(meta);
     EXPECT_NEAR(r.min_determinant,16.0/17,1e-10);
     EXPECT_NEAR(uv(0,1).z-uv(0,0).z,-16.0/289,1e-10);
+}
+
+TEST_F(CubeCoverTest, InstanceSettingsAndTemporaryMatchings) {
+    cube();
+    Mesh meta;
+    for (int i=0; i<8; ++i) meta.vertices.create_vertex(mesh.vertices.point(i));
+    meta.cells.create_hex(0,1,2,3,4,5,6,7);
+    solver->scale = 1.5;
+    solver->integer_grid = false;
+    EXPECT_NEAR(solver->solve_meta_mesh(meta).min_determinant,3.375,1e-10);
+    EXPECT_TRUE(solver->matchings.empty());
+    EXPECT_NEAR(run().min_determinant,3.375,1e-10);
+
+    CubeCover other(mesh,out);
+    EXPECT_NEAR(other.solve(frames).min_determinant,1,1e-10);
+    solver->matchings.assign(4*mesh.cells.nb(),0);
+    EXPECT_NEAR(solver->solve_meta_mesh(meta).min_determinant,3.375,1e-10);
+    EXPECT_EQ(solver->matchings,std::vector<int>(4*mesh.cells.nb(),0));
 }
 
 TEST_F(CubeCoverTest, RegularLattice) {
