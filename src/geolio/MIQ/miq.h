@@ -4,10 +4,10 @@
 //
 #ifndef GEOLIO_MIQ_H
 #define GEOLIO_MIQ_H
-#include "detail/miq.h"
-#include <geogram/mesh/mesh.h>
-#include "detail/nrosy.h"
 #include <cassert>
+#include <geogram/mesh/mesh.h>
+#include "details/miq.h"
+#include "details/nrosy.h"
 
 namespace geolio
 {
