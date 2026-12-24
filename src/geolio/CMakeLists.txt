@@ -32,16 +32,17 @@ target_include_directories(${CURRENT_LIB_NAME}
 # whether it is built (currently only MIQ, gated by GEOLIO_ENABLE_COMISO); a
 # disabled module simply does not register a target.
 add_subdirectory(common)
-add_subdirectory(geogram_plus)
-add_subdirectory(mesh)
+add_subdirectory(CubeCover)
 add_subdirectory(directional)
-add_subdirectory(LpCVT)
+add_subdirectory(geobox)
+add_subdirectory(geogram_plus)
 add_subdirectory(high_order)
 add_subdirectory(io)
-add_subdirectory(motorcycle)
 add_subdirectory(local_operation_optimization)
+add_subdirectory(LpCVT)
+add_subdirectory(mesh)
 add_subdirectory(MIQ)
-add_subdirectory(geobox)
+add_subdirectory(motorcycle)
 
 # Link every enabled module into the shared library.  PUBLIC keeps the modules'
 # usage requirements (include directories, feature macros, public third-party
