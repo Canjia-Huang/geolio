@@ -600,13 +600,13 @@ namespace geolio {
         for (GEO::index_t i=0; i<12*n; ++i) mesh_cc_uvw_[i] = x[i];
     }
 
-    void CubeCover::solve_meta_mesh(const GEO::Mesh& meta) const {
-        require(meta.vertices.dimension()==3 && meta.cells.nb()>0,"Expected a hex meta-mesh");
-        std::vector<std::array<Eigen::Vector3d, 8>> hexes(meta.cells.nb());
-        for (GEO::index_t h=0; h<meta.cells.nb(); ++h) {
-            require(meta.cells.type(h)==GEO::MESH_HEX,"Meta-mesh must contain only hexes");
+    void CubeCover::solve(const GEO::Mesh& meta_mesh) const {
+        require(meta_mesh.vertices.dimension()==3 && meta_mesh.cells.nb()>0,"Expected a hex meta-mesh");
+        std::vector<std::array<Eigen::Vector3d, 8>> hexes(meta_mesh.cells.nb());
+        for (GEO::index_t h=0; h<meta_mesh.cells.nb(); ++h) {
+            require(meta_mesh.cells.type(h)==GEO::MESH_HEX,"Meta-mesh must contain only hexes");
             for (GEO::index_t j=0; j<8; ++j) {
-                const auto v = meta.vertices.point(meta.cells.vertex(h,j));
+                const auto v = meta_mesh.vertices.point(meta_mesh.cells.vertex(h,j));
                 hexes[h][j] = Eigen::Vector3d(v[0],v[1],v[2]);
             }
         }
@@ -614,7 +614,7 @@ namespace geolio {
         require(cells.are_simplices() && mesh_.vertices.dimension()==3,"Expected tetrahedra");
         require(cells.nb() <= max_tets, "CubeCover system exceeds the sparse index range");
         std::vector<GEO::index_t> owner(cells.nb(),GEO::NO_CELL);
-        std::vector<double> frames(std::size_t(9)*cells.nb());
+        std::vector<double> frames(static_cast<std::size_t>(9)*cells.nb());
         for (GEO::index_t t=0; t<cells.nb(); ++t) {
             Eigen::Vector3d center = Eigen::Vector3d::Zero();
             for (GEO::index_t j=0; j<4; ++j) {
@@ -629,7 +629,7 @@ namespace geolio {
             }
             require(owner[t]!=GEO::NO_CELL,"No valid enclosing meta-hex at tetrahedron barycenter");
         }
-        solve_impl(frames, &meta, owner);
+        solve_impl(frames, &meta_mesh, owner);
     }
 
 

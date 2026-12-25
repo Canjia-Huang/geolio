@@ -398,7 +398,7 @@ TEST_F(CubeCoverTest, MetaMeshScale) {
     for (index_t i=0; i<8; ++i) meta.vertices.create_vertex(vec3(2*(i&1),(i>>1)&1,(i>>2)&1));
     meta.cells.create_hex(0,1,2,3,4,5,6,7);
     solver->mode = Mode::Seamless;
-    solver->solve_meta_mesh(meta);
+    solver->solve(meta);
     for (const index_t t : mesh.cells) frames[9*t] = 0.5;
     EXPECT_LT(rms_error(),1e-10);
     EXPECT_NEAR(solver->min_jacobian_determinant(),0.5,1e-10);
@@ -410,7 +410,7 @@ TEST_F(CubeCoverTest, OutOfMetaMesh) {
     Mesh meta;
     for (index_t i=0; i<8; ++i) meta.vertices.create_vertex(vec3(3+(i&1),(i>>1)&1,(i>>2)&1));
     meta.cells.create_hex(0,1,2,3,4,5,6,7);
-    EXPECT_THROW(solver->solve_meta_mesh(meta),std::invalid_argument);
+    EXPECT_THROW(solver->solve(meta),std::invalid_argument);
 }
 
 TEST_F(CubeCoverTest, VolumeWeightedTangentialFit) {
@@ -438,7 +438,7 @@ TEST_F(CubeCoverTest, RotatedMetaCharts) {
     meta.cells.create_hex(0,4,1,5,2,6,3,7);
     meta.cells.create_hex(8,9,4,5,10,11,6,7);
     solver->mode = Mode::Seamless;
-    solver->solve_meta_mesh(meta);
+    solver->solve(meta);
     frames = {1,0,0, 0,1,0, 0,0,1, 0,1,0, -1,0,0, 0,0,1};
     EXPECT_LT(rms_error(),1e-10);
     EXPECT_LT(length(uv(1,4)-uv(1,0)-vec3(0,-1,0)),1e-10);
@@ -464,7 +464,7 @@ TEST_F(CubeCoverTest, NonAffineTrilinearChart) {
     for (index_t i=0; i<8; ++i) meta.vertices.create_vertex(vec3(i&1,(i>>1)&1,i==7 ? 2 : i>>2));
     meta.cells.create_hex(0,1,2,3,4,5,6,7);
     solver->mode = Mode::Seamless;
-    solver->solve_meta_mesh(meta);
+    solver->solve(meta);
     EXPECT_NEAR(solver->min_jacobian_determinant(),16.0/17,1e-10);
     EXPECT_NEAR(uv(0,1).z-uv(0,0).z,-16.0/289,1e-10);
 }
@@ -476,7 +476,7 @@ TEST_F(CubeCoverTest, InstanceSettingsAndTemporaryMatchings) {
     meta.cells.create_hex(0,1,2,3,4,5,6,7);
     solver->scale = 1.5;
     solver->mode = Mode::Seamless;
-    solver->solve_meta_mesh(meta);
+    solver->solve(meta);
     EXPECT_NEAR(solver->min_jacobian_determinant(),3.375,1e-10);
     EXPECT_TRUE(facet_attributes().empty());
     run();
@@ -547,10 +547,10 @@ TEST_F(CubeCoverTest, PrescribedMatchingOverridesMetaMeshAndAttributeFrames) {
     field.create_vector_attribute(mesh.cells.attributes(),"frames",9);
     std::copy(frames.begin(),frames.end(),field.data());
     auto& matching = use_scof().matchings();
-    EXPECT_THROW(solver->solve_meta_mesh(meta),std::invalid_argument);
+    EXPECT_THROW(solver->solve(meta),std::invalid_argument);
     EXPECT_THROW(solver->solve(field),std::invalid_argument);
     matching.fill(0);
-    solver->solve_meta_mesh(meta);
+    solver->solve(meta);
     EXPECT_LT(rms_error(),1e-10);
     solver->solve(field);
     EXPECT_LT(solver->parametrization_rms_error(field),1e-10);

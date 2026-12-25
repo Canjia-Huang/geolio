@@ -83,7 +83,7 @@ namespace geolio
 
         /**
          * @brief Derives frames from a coarse hexahedral mesh and fits the UVW map.
-         * @param[in] meta Nonempty 3D hexahedral mesh covering every tetrahedron barycenter.
+         * @param[in] meta_mesh Nonempty 3D hexahedral mesh covering every tetrahedron barycenter.
          * @throws std::invalid_argument If the inputs are invalid, a barycenter cannot be
          *         mapped to a valid hex chart or the chart rotations are incompatible.
          * @throws std::runtime_error If the solve or residual checks fail.
@@ -92,7 +92,7 @@ namespace geolio
          * hex map. Derived classes may prescribe rotations. Inferred rotations are
          * local to this call and do not change the instance settings.
          */
-        void solve_meta_mesh(const GEO::Mesh& meta) const;
+        void solve(const GEO::Mesh& meta_mesh) const;
 
         /**
          * @name On-demand quality checks
