@@ -28,10 +28,20 @@ namespace geolio
             throw error;
         }
 
+        /// @brief One undirected edge of the tetrahedral dual graph.
+        struct CellPair {
+            GEO::index_t first;
+            GEO::index_t second;
+            double weight;
+        };
+
         /// @brief Per-solve storage indexed by the borrowed mesh's cells and local facets.
         struct SmoothField final : LbfgsOptimizerGeogram {
             const GEO::Mesh& mesh;
             const double alignment_weight;
+            const bool cell_based;
+            std::vector<CellPair> pairs;
+            std::vector<GEO::index_t> boundary_dof;
             std::vector<GEO::index_t> face_dof;
             std::vector<Eigen::Matrix4d> stiffness;
             GEO::index_t count = 0;
@@ -41,21 +51,32 @@ namespace geolio
             Eigen::Matrix<double, 9, Eigen::Dynamic> rhs, q, gradient;
             std::vector<Eigen::Matrix3d> base;
 
-            explicit SmoothField(const GEO::Mesh& mesh, const double alignment_weight)
-                : mesh(mesh), alignment_weight(alignment_weight) {}
+            SmoothField(const GEO::Mesh& mesh, const SphericalHarmonicsCrossFrameField& field)
+                : mesh(mesh), alignment_weight(field.alignment_weight),
+                  cell_based(field.discretization == SphericalHarmonicsCrossFrameField::Discretization::CellBased) {}
 
-            /// @brief Number boundary faces first and share each interior face across both cells.
-            void initialize_face_dofs() {
+            /// @brief Build the selected degrees of freedom and check shared face connectivity.
+            void initialize_dofs() {
                 if (mesh.vertices.dimension() < 3 || !mesh.cells.are_simplices())
                     fail(std::invalid_argument("Expected a 3D tetrahedral mesh"));
 
-                face_dof.resize(mesh.cell_facets.nb());
-                for (const GEO::index_t c : mesh.cells)
-                    for (GEO::index_t lf = 0; lf < 4; ++lf)
-                        if (mesh.cells.tet_adjacent(c, lf) == GEO::NO_CELL)
-                            face_dof[mesh.cells.facet(c, lf)] = boundary_count++;
+                if (!cell_based)
+                    face_dof.resize(mesh.cell_facets.nb());
 
-                count = boundary_count;
+                // In face mode, boundary indices precede interior indices. In cell mode,
+                // several boundary triangles may refer to the same unknown.
+                for (const GEO::index_t c : mesh.cells) {
+                    for (GEO::index_t lf = 0; lf < 4; ++lf) {
+                        if (mesh.cells.tet_adjacent(c, lf) != GEO::NO_CELL)
+                            continue;
+                        if (!cell_based)
+                            face_dof[mesh.cells.facet(c, lf)] = boundary_count;
+                        boundary_dof.push_back(cell_based ? c : boundary_count);
+                        ++boundary_count;
+                    }
+                }
+
+                count = cell_based ? mesh.cells.nb() : boundary_count;
                 for (const GEO::index_t c : mesh.cells) {
                     for (GEO::index_t lf = 0; lf < 4; ++lf) {
                         const GEO::index_t adjacent = mesh.cells.tet_adjacent(c, lf);
@@ -70,7 +91,11 @@ namespace geolio
                         if (opposite == GEO::NO_FACET || mesh.cells.tet_adjacent(adjacent, opposite) != c)
                             fail(std::invalid_argument("Inconsistent tetrahedral face adjacency"));
 
-                        if (c < adjacent) {
+                        if (c >= adjacent)
+                            continue;
+                        if (cell_based) {
+                            pairs.push_back({c, adjacent, 0.});
+                        } else {
                             face_dof[mesh.cells.facet(c, lf)] = count;
                             face_dof[mesh.cells.facet(adjacent, opposite)] = count++;
                         }
@@ -78,9 +103,37 @@ namespace geolio
                 }
             }
 
-            /// @brief Cache the normalized CR matrices and only the boundary constraints.
+            /// @brief Normalize the dual edge weights. An isolated tet has no smoothness term.
+            void compute_pair_weights(const std::vector<Eigen::Vector3d>& centers,
+                                      const std::vector<double>& volumes) {
+                double total = 0.;
+                for (CellPair& pair : pairs) {
+                    const double distance2 = (centers[pair.first] - centers[pair.second]).squaredNorm();
+                    if (!(distance2 > 0.) || !std::isfinite(distance2))
+                        fail(std::invalid_argument("Invalid distance between adjacent tetrahedron centers"));
+
+                    pair.weight = (volumes[pair.first] + volumes[pair.second]) / distance2;
+                    total += pair.weight;
+                }
+
+                if (!pairs.empty() && (!(total > 0.) || !std::isfinite(total)))
+                    fail(std::invalid_argument("Invalid aggregate cell smoothness weight"));
+                for (CellPair& pair : pairs)
+                    pair.weight /= total;
+            }
+
+            /// @brief Cache boundary constraints and only the selected smoothness operator.
             void precompute() {
-                stiffness.resize(mesh.cells.nb());
+                std::vector<Eigen::Vector3d> centers;
+                std::vector<double> volumes;
+                if (cell_based) {
+                    centers.resize(count);
+                    volumes.resize(count);
+                } else {
+                    stiffness.resize(mesh.cells.nb());
+                }
+
+                GEO::index_t boundary = 0;
                 boundary_area.resize(boundary_count);
                 boundary_normal.resize(9, boundary_count);
                 const auto point = [&](const GEO::index_t v) -> Eigen::Vector3d {
@@ -105,53 +158,75 @@ namespace geolio
                         fail(std::invalid_argument("Degenerate tetrahedron"));
                     volume += det / 6;
 
+                    if (cell_based) {
+                        centers[c] = origin + 0.25 * D.rowwise().sum();
+                        volumes[c] = det / 6;
+                    }
+
                     // Face i is opposite vertex i. CR shape function w_i = 1 - 3 lambda_i.
                     Eigen::Matrix<double, 4, 3> G;
                     G.bottomRows<3>() = -3 * D.inverse();
                     G.row(0) = -G.bottomRows<3>().colwise().sum();
-                    stiffness[c].noalias() = (det / 6) * G * G.transpose();
+                    if (!cell_based)
+                        stiffness[c].noalias() = (det / 6) * G * G.transpose();
 
                     // Geogram face i is opposite vertex i. Its CR gradient is an
                     // outward normal scaled by face area divided by cell volume.
                     for (GEO::index_t i = 0; i < 4; ++i) {
-                        const GEO::index_t face = face_dof[mesh.cells.facet(c, i)];
-                        if (face >= boundary_count)
+                        if (mesh.cells.tet_adjacent(c, i) != GEO::NO_CELL)
                             continue;
                         const double length = G.row(i).norm();
-                        boundary_area[face] = (det / 6) * length;
-                        boundary_normal.col(face) = sh4::zonal(G.row(i).transpose() / length);
+                        boundary_area[boundary] = (det / 6) * length;
+                        boundary_normal.col(boundary) = sh4::zonal(G.row(i).transpose() / length);
+                        ++boundary;
                     }
                 }
 
+                assert(boundary == boundary_count);
                 const double area = boundary_area.sum();
                 if (!(area > 0) || !std::isfinite(area) || !std::isfinite(volume))
                     fail(std::invalid_argument("Invalid volume or boundary"));
 
                 boundary_area /= area;
+                if (cell_based) {
+                    compute_pair_weights(centers, volumes);
+                    return;
+                }
+
                 const double length_scale = std::cbrt(volume);
                 for (Eigen::Matrix4d& matrix : stiffness)
                     matrix /= length_scale;
             }
 
-            /// @brief Apply the quadratic part of Eq. 14 without assembling a 9F x 9F matrix.
+            /// @brief Apply the selected quadratic operator without assembling a global matrix.
             void apply(const Eigen::Matrix<double, 9, Eigen::Dynamic>& q, const double weight,
                        Eigen::Matrix<double, 9, Eigen::Dynamic>& out) const {
                 assert(q.cols() == count);
                 out.setZero(9, count);
 
-                for (const GEO::index_t c : mesh.cells) {
-                    const GEO::index_t* const face = &face_dof[mesh.cells.facet(c, 0)];
-                    const Eigen::Matrix4d& K = stiffness[c];
-                    Eigen::Matrix<double, 9, 4> local;
-                    for (GEO::index_t i = 0; i < 4; ++i)
-                        local.col(i) = q.col(face[i]) - q.col(face[0]);
-                    for (GEO::index_t i = 0; i < 4; ++i)
-                        out.col(face[i]).noalias() += local * K.col(i);
+                if (cell_based) {
+                    for (const CellPair& pair : pairs) {
+                        const sh4::Coefficients difference =
+                            pair.weight * (q.col(pair.first) - q.col(pair.second));
+                        out.col(pair.first) += difference;
+                        out.col(pair.second) -= difference;
+                    }
+                } else {
+                    for (const GEO::index_t c : mesh.cells) {
+                        const GEO::index_t* const face = &face_dof[mesh.cells.facet(c, 0)];
+                        const Eigen::Matrix4d& K = stiffness[c];
+                        Eigen::Matrix<double, 9, 4> local;
+                        for (GEO::index_t i = 0; i < 4; ++i)
+                            local.col(i) = q.col(face[i]) - q.col(face[0]);
+                        for (GEO::index_t i = 0; i < 4; ++i)
+                            out.col(face[i]).noalias() += local * K.col(i);
+                    }
                 }
 
                 for (GEO::index_t i = 0; i < boundary_count; ++i) {
                     const auto normal = boundary_normal.col(i);
-                    out.col(i) += (weight * boundary_area[i] * normal.dot(q.col(i))) * normal;
+                    const GEO::index_t dof = boundary_dof[i];
+                    out.col(dof) += (weight * boundary_area[i] * normal.dot(q.col(dof))) * normal;
                 }
             }
 
@@ -160,7 +235,7 @@ namespace geolio
                 Eigen::Matrix<double, 9, Eigen::Dynamic> r =
                     Eigen::Matrix<double, 9, Eigen::Dynamic>::Zero(9, count);
                 for (GEO::index_t i = 0; i < boundary_count; ++i)
-                    r.col(i) = (weight * boundary_area[i] * std::sqrt(7.)) * boundary_normal.col(i);
+                    r.col(boundary_dof[i]) += (weight * boundary_area[i] * std::sqrt(7.)) * boundary_normal.col(i);
                 return r;
             }
 
@@ -171,15 +246,22 @@ namespace geolio
                 // leaving only a 9x9 boundary Gram matrix. Regularize only this
                 // preconditioner (e.g. a cube has just three distinct normals).
                 Eigen::RowVectorXd diagonal = Eigen::RowVectorXd::Zero(count);
-                for (const GEO::index_t c : mesh.cells) {
-                    const Eigen::Matrix4d& K = stiffness[c];
-                    for (GEO::index_t i = 0; i < 4; ++i)
-                        diagonal[face_dof[mesh.cells.facet(c, i)]] += K(i, i);
+                if (cell_based) {
+                    for (const CellPair& pair : pairs) {
+                        diagonal[pair.first] += pair.weight;
+                        diagonal[pair.second] += pair.weight;
+                    }
+                } else {
+                    for (const GEO::index_t c : mesh.cells) {
+                        const Eigen::Matrix4d& K = stiffness[c];
+                        for (GEO::index_t i = 0; i < 4; ++i)
+                            diagonal[face_dof[mesh.cells.facet(c, i)]] += K(i, i);
+                    }
                 }
 
                 Eigen::Matrix<double, 9, 9> gram = Eigen::Matrix<double, 9, 9>::Zero();
                 for (GEO::index_t i = 0; i < boundary_count; ++i) {
-                    diagonal[i] += weight * boundary_area[i] / 9;
+                    diagonal[boundary_dof[i]] += weight * boundary_area[i] / 9;
                     gram.noalias() += boundary_area[i] * boundary_normal.col(i) * boundary_normal.col(i).transpose();
                 }
 
@@ -224,7 +306,7 @@ namespace geolio
                 fail(std::runtime_error("SH initialization did not converge"));
             }
 
-            /// @brief Project each relaxed face independently before joint smoothing.
+            /// @brief Project each relaxed unknown independently before joint smoothing.
             void project_initial(const double initial_weight) {
                 const auto initial = initialize(initial_weight);
                 base.resize(count);
@@ -283,10 +365,13 @@ namespace geolio
             max_iterations > std::numeric_limits<int>::max())
             fail(std::length_error("SH problem exceeds the supported index range"));
 
-        SmoothField solver(mesh_, alignment_weight);
-        solver.initialize_face_dofs();
+        if (discretization != Discretization::FaceBased && discretization != Discretization::CellBased)
+            fail(std::invalid_argument("Unknown SH discretization"));
+
+        SmoothField solver(mesh_, *this);
+        solver.initialize_dofs();
         if (solver.count > std::numeric_limits<int>::max() / 3)
-            fail(std::length_error("Too many faces for HLBFGS"));
+            fail(std::length_error("Too many SH unknowns for HLBFGS"));
 
         solver.precompute();
         solver.project_initial(initial_weight);
@@ -305,6 +390,12 @@ namespace geolio
         }
         if (!std::isfinite(f) || !g.allFinite() || !solver.q.allFinite())
             fail(std::runtime_error("Nonfinite SH field after optimization"));
+
+        if (discretization == Discretization::CellBased) {
+            Eigen::Map<Eigen::Matrix<double, 9, Eigen::Dynamic>> output(coefficients, 9, mesh_.cells.nb());
+            output = solver.q;
+            return;
+        }
 
         for (const GEO::index_t c : mesh_.cells) {
             // All four CR functions equal 1/4 at the tetrahedron centroid.

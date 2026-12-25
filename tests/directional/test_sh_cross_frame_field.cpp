@@ -6,6 +6,7 @@
 #include <geolio/directional/spherical_harmonics.h>
 #include <geogram/mesh/mesh_geometry.h>
 #include <geogram/points/nn_search.h>
+#include <Eigen/Cholesky>
 #include <gtest/gtest.h>
 #include "../utils.h"
 #include <algorithm>
@@ -85,6 +86,79 @@ namespace geolio::test
             const Eigen::Map<const sh4::Coefficients> q(result.data() + 9 * i);
             EXPECT_LT((q - sh4::frame(R)).norm(), 1e-4);
         }
+    }
+
+    /// @brief Compare the projected cell initialization to a small dense reference system.
+    TEST(SHFrameField, CellBasedInitialization) {
+        GEO::Mesh mesh;
+        cube(mesh, Eigen::Matrix3d::Identity());
+        // Break the cube symmetries so the boundary normals span all nine modes.
+        mesh.vertices.point(0) += GEO::vec3(-0.21, 0.13, 0.06);
+        mesh.vertices.point(7) += GEO::vec3(0.17, 0.09, -0.25);
+        mesh.vertices.point(3) += GEO::vec3(-0.08, 0.21, -0.17);
+        mesh.vertices.point(5) += GEO::vec3(0.05, -0.11, 0.14);
+
+        SphericalHarmonicsCrossFrameField field(mesh);
+        EXPECT_EQ(field.discretization, SphericalHarmonicsCrossFrameField::Discretization::FaceBased);
+        field.discretization = SphericalHarmonicsCrossFrameField::Discretization::CellBased;
+        field.initial_weight = 10.;
+        field.max_iterations = 0;
+        std::vector<double> result(9 * mesh.cells.nb());
+        field.compute(result.data());
+
+        const GEO::index_t size = 9 * mesh.cells.nb();
+        Eigen::MatrixXd laplacian = Eigen::MatrixXd::Zero(size, size);
+        Eigen::MatrixXd boundary = Eigen::MatrixXd::Zero(size, size);
+        Eigen::VectorXd rhs = Eigen::VectorXd::Zero(size);
+        double area = 0., total = 0.;
+        for (const GEO::index_t c : mesh.cells) {
+            for (GEO::index_t lf = 0; lf < 4; ++lf) {
+                const GEO::index_t adjacent = mesh.cells.tet_adjacent(c, lf);
+                if (adjacent == GEO::NO_CELL) {
+                    const GEO::vec3 n = GEO::mesh_cell_facet_normal(mesh, c, lf);
+                    const double a = n.length() / 2;
+                    const sh4::Coefficients normal = sh4::zonal(Eigen::Vector3d(n.x, n.y, n.z).normalized());
+                    boundary.block<9, 9>(9 * c, 9 * c) += a * normal * normal.transpose();
+                    rhs.segment<9>(9 * c) += a * std::sqrt(7.) * normal;
+                    area += a;
+                } else if (c < adjacent) {
+                    const GEO::vec3 delta = GEO::Geom::mesh_tet_center(mesh, c) -
+                                            GEO::Geom::mesh_tet_center(mesh, adjacent);
+                    const double w = (GEO::mesh_cell_volume(mesh, c) + GEO::mesh_cell_volume(mesh, adjacent)) /
+                                     GEO::dot(delta, delta);
+                    total += w;
+                    for (const GEO::index_t i : {c, adjacent}) {
+                        for (const GEO::index_t j : {c, adjacent})
+                            laplacian.block<9, 9>(9 * i, 9 * j).diagonal().array() += i == j ? w : -w;
+                    }
+                }
+            }
+        }
+
+        const Eigen::MatrixXd system = laplacian / total + field.initial_weight * boundary / area;
+        const Eigen::VectorXd solution = system.ldlt().solve(field.initial_weight * rhs / area);
+        for (const GEO::index_t c : mesh.cells) {
+            const sh4::Coefficients expected = sh4::frame(sh4::project(solution.segment<9>(9 * c)));
+            const Eigen::Map<const sh4::Coefficients> actual(result.data() + 9 * c);
+            EXPECT_LT((expected - actual).norm(), 1e-5);
+        }
+    }
+
+    TEST(SHFrameField, CellBasedIsolatedTet) {
+        GEO::Mesh mesh;
+        mesh.vertices.create_vertex(GEO::vec3(0, 0, 0));
+        mesh.vertices.create_vertex(GEO::vec3(1, 0, 0));
+        mesh.vertices.create_vertex(GEO::vec3(0, 2, 0));
+        mesh.vertices.create_vertex(GEO::vec3(0, 0, 3));
+        mesh.cells.create_tet(0, 1, 2, 3);
+        mesh.cells.connect();
+
+        SphericalHarmonicsCrossFrameField field(mesh);
+        field.discretization = SphericalHarmonicsCrossFrameField::Discretization::CellBased;
+        sh4::Coefficients result;
+        field.compute(result.data());
+        ASSERT_TRUE(result.allFinite());
+        EXPECT_NEAR(result.squaredNorm(), 12., 1e-10);
     }
 
     TEST(SHFrameField, SkewCells) {
@@ -217,38 +291,40 @@ namespace geolio::test
      *          The two faces normal to local axis i share the frame_axis label i.
      *          Axis labels are local to each cube, with no matching across cells.
      */
-    TEST(SHFrameField, TetWildHexFrames) {
+    static void export_tetwild_frames(const SphericalHarmonicsCrossFrameField::Discretization mode) {
         GEO::Mesh mesh;
         ASSERT_TRUE(mesh.load(std::string(TEST_DATA_PATH) + "tetwild_79851_out.vtk"));
         ASSERT_TRUE(mesh.cells.are_simplices());
         ASSERT_EQ(mesh.cells.nb(), 123u);
         mesh.cells.connect();
 
-        // Three near-coplanar tets in this fixture make the CR system ill-conditioned.
-        // Lift their first vertex on the same side of the opposite face in memory only.
-        constexpr double minimum_relative_height = 0.005;
-        GEO::index_t adjusted = 0;
-        for (const GEO::index_t c : mesh.cells) {
-            const GEO::vec3& origin = mesh.cells.point(c, 1);
-            const GEO::vec3 u = mesh.cells.point(c, 2) - origin;
-            const GEO::vec3 v = mesh.cells.point(c, 3) - origin;
-            const GEO::vec3 normal = GEO::normalize(GEO::cross(u, v));
-            GEO::vec3& apex = mesh.vertices.point(mesh.cells.vertex(c, 0));
-            const double height = GEO::dot(apex - origin, normal);
-            const double minimum_height = minimum_relative_height * std::max(u.length(), v.length());
-            if (std::abs(height) < minimum_height) {
-                apex += (std::copysign(minimum_height, height) - height) * normal;
-                ++adjusted;
+        if (mode == SphericalHarmonicsCrossFrameField::Discretization::FaceBased) {
+            // Three near-coplanar tets in this fixture make the CR system ill-conditioned.
+            // Lift their first vertex on the same side of the opposite face in memory only.
+            constexpr double minimum_relative_height = 0.005;
+            GEO::index_t adjusted = 0;
+            for (const GEO::index_t c : mesh.cells) {
+                const GEO::vec3& origin = mesh.cells.point(c, 1);
+                const GEO::vec3 u = mesh.cells.point(c, 2) - origin;
+                const GEO::vec3 v = mesh.cells.point(c, 3) - origin;
+                const GEO::vec3 normal = GEO::normalize(GEO::cross(u, v));
+                GEO::vec3& apex = mesh.vertices.point(mesh.cells.vertex(c, 0));
+                const double height = GEO::dot(apex - origin, normal);
+                const double minimum_height = minimum_relative_height * std::max(u.length(), v.length());
+                if (std::abs(height) < minimum_height) {
+                    apex += (std::copysign(minimum_height, height) - height) * normal;
+                    ++adjusted;
+                }
             }
+            ASSERT_EQ(adjusted, 3u);
+            for (const GEO::index_t c : mesh.cells) {
+                const GEO::vec3& origin = mesh.cells.point(c, 0);
+                ASSERT_GT(GEO::dot(mesh.cells.point(c, 1) - origin,
+                                   GEO::cross(mesh.cells.point(c, 2) - origin,
+                                              mesh.cells.point(c, 3) - origin)), 0.);
+            }
+            ASSERT_TRUE(mesh.save(get_current_test_name() + "_input.geogram"));
         }
-        ASSERT_EQ(adjusted, 3u);
-        for (const GEO::index_t c : mesh.cells) {
-            const GEO::vec3& origin = mesh.cells.point(c, 0);
-            ASSERT_GT(GEO::dot(mesh.cells.point(c, 1) - origin,
-                               GEO::cross(mesh.cells.point(c, 2) - origin,
-                                          mesh.cells.point(c, 3) - origin)), 0.);
-        }
-        ASSERT_TRUE(mesh.save(get_current_test_name() + "_input.geogram"));
 
         const GEO::index_t count = mesh.cells.nb();
         GEO::Mesh frames;
@@ -257,7 +333,11 @@ namespace geolio::test
         GEO::Attribute<GEO::index_t> frame_axis(frames.cell_facets.attributes(), "frame_axis");
         GEO::Attribute<double> coefficients;
         coefficients.create_vector_attribute(frames.cells.attributes(), "sh_coefficients", 9);
-        SphericalHarmonicsCrossFrameField(mesh).compute(coefficients.data());
+        SphericalHarmonicsCrossFrameField field(mesh);
+        field.discretization = mode;
+        if (mode == SphericalHarmonicsCrossFrameField::Discretization::CellBased)
+            field.initial_weight = field.alignment_weight;
+        field.compute(coefficients.data());
 
         Eigen::Matrix<double, 3, Eigen::Dynamic> centers(3, count);
         for (const GEO::index_t c : mesh.cells) {
@@ -335,6 +415,14 @@ namespace geolio::test
             const Eigen::Map<const sh4::Coefficients> q(stored.data() + 9 * c);
             EXPECT_LT((sh4::frame(axes) - q).norm(), 1e-8);
         }
+    }
+
+    TEST(SHFrameField, TetWildHexFrames) {
+        export_tetwild_frames(SphericalHarmonicsCrossFrameField::Discretization::FaceBased);
+    }
+
+    TEST(SHFrameField, TetWildCellBasedHexFrames) {
+        export_tetwild_frames(SphericalHarmonicsCrossFrameField::Discretization::CellBased);
     }
 
     TEST(SHFrameField, EmptyAndInvalid) {

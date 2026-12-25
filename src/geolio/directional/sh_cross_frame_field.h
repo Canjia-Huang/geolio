@@ -15,14 +15,19 @@ namespace geolio
         explicit SphericalHarmonicsCrossFrameField(const GEO::Mesh& mesh) : mesh_(mesh) {}
 
         /**
-         * @brief Solves on face barycenters and projects the mean at each cell center.
+         * @brief Computes one boundary-aligned cross frame per tetrahedron.
          * @param[out] coefficients Caller-owned contiguous buffer of at least 9 * mesh.cells.nb() doubles.
          *         Coefficients are written in cell order, m = -4,...,4.
          *         Each block has norm sqrt(12) and contains real SH coefficients,
          *         not a rotation matrix. For an empty mesh, nullptr is allowed.
          * @pre Initialize Geogram first. Supply consistently oriented tetrahedra with
          *      current cell adjacency (mesh.cells.connect()). Surface facets are optional.
-         * @details Pass vector.data() or a bound nine-component cell attribute via data().
+         * @details FaceBased projects the mean of four face values at the cell center.
+         *          CellBased returns the optimized cell value directly. Interior pairs
+         *          use the sum of cell volumes divided by squared centroid distance,
+         *          normalized to unit total weight. Every boundary triangle contributes
+         *          a separate area-weighted constraint to its incident cell.
+         *          Pass vector.data() or a bound nine-component cell attribute via data().
          *          The caller guarantees capacity. The pointer is never retained.
          * @warning The Geogram L-BFGS backend uses global callbacks. Serialize solves.
          * @throws std::invalid_argument On a null output for a nonempty mesh, invalid geometry or settings.
@@ -30,6 +35,16 @@ namespace geolio
          * @throws std::length_error If the problem exceeds the optimizer index range.
          */
         void compute(double* coefficients) const;
+
+        /// @brief Location of the unknowns and corresponding smoothness operator.
+        enum class Discretization {
+            FaceBased, ///< Shared face barycenters and Crouzeix-Raviart gradients (Huang et al.).
+            CellBased  ///< One frame per tetrahedron and weighted neighbor differences (Jiong Chen).
+            ///< http://www.cad.zju.edu.cn/home/hj/11/SH-cross-frame-1607-JiongCHEN.7z.
+        };
+
+        /// Switching discretization leaves both user-specified weights unchanged.
+        Discretization discretization = Discretization::FaceBased;
 
         /// Positive alignment weight for the relaxed linear initialization.
         double initial_weight = 0.01;
