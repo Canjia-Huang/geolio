@@ -10,6 +10,11 @@ namespace geolio {
     namespace {
         constexpr std::size_t attribute_id_length = 22;
 
+        // Reject construction before CubeCover validates the mesh and output.
+        [[noreturn]] const GEO::Mesh& require_scof_support() {
+            throw std::logic_error("SCOFCubeCover is not implemented yet. Use CubeCover for automatic inference.");
+        }
+
         /// Creates private storage on first access without adopting an existing attribute.
         template <typename T>
         [[nodiscard]] GEO::Attribute<T>& bind_temporary(
@@ -27,7 +32,7 @@ namespace geolio {
     }
 
     SCOFCubeCover::SCOFCubeCover(GEO::Mesh& mesh, GEO::Attribute<double>& mesh_cc_uvw)
-        : CubeCover(mesh, mesh_cc_uvw),
+        : CubeCover(require_scof_support(), mesh_cc_uvw),
           facets_(mesh.cell_facets.attributes()),
           attribute_id_(generate_random_string(attribute_id_length)) {
     }

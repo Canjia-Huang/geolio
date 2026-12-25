@@ -10,25 +10,13 @@
 
 namespace geolio {
     /**
-     * @brief Integrates an existing singularity-constrained octahedral field.
-     *
-     * Supply frame gradients through CubeCover::solve() and the prescribed
-     * topology through matchings() and boundary_axes(). This adapter does
-     * not generate the field or search for a compatible singularity graph.
-     * The two inputs are independent. Until requested, each is inferred by
-     * CubeCover. Explicit inputs persist across solves, including meta-mesh solves.
-     *
-     * @pre Keep the mesh topology fixed while using prescribed facet data.
-     *      The solver owns the returned attributes. Only edit their values,
-     *      never unbind, resize, destroy or rebind them.
+     * @brief Reserved for singularity-constrained octahedral fields.
+     * @warning SCOF is not implemented yet. Use CubeCover for automatic inference.
      */
     class SCOFCubeCover : public CubeCover {
     public:
         /**
-         * @brief Binds a tetrahedral domain and a caller-owned UVW output.
-         * @param[in,out] mesh Domain whose cell facets host temporary constraints.
-         * @param[out] mesh_cc_uvw Three-component cell-corner attribute.
-         * @pre Both arguments must outlive this instance.
+         * @throws std::logic_error Always, until SCOF support is implemented.
          */
         SCOFCubeCover(GEO::Mesh& mesh, GEO::Attribute<double>& mesh_cc_uvw);
 

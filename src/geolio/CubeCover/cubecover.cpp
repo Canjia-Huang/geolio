@@ -395,7 +395,7 @@ namespace geolio {
     std::span<const double> CubeCover::frame_data(const GEO::Attribute<double>& frames) const {
         require(frames.is_bound() && frames.dimension()==9 && frames.size()==mesh_.cells.nb(),
                 "Expected nine frame components per cell");
-        return {frames.data(),std::size_t(9)*frames.size()};
+        return {frames.data(),static_cast<std::size_t>(9)*frames.size()};
     }
 
     void CubeCover::solve(const GEO::Attribute<double>& frames) const {
