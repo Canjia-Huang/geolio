@@ -4,10 +4,14 @@
 
 namespace geolio {
     namespace {
+        constexpr std::size_t attribute_id_length = 22;
+
         /// Creates private storage on first access without adopting an existing attribute.
         template <typename T>
-        GEO::Attribute<T>& bind_temporary(GEO::Attribute<T>& attr, GEO::AttributesManager& manager,
-                                          const std::string& name, T initial) {
+        [[nodiscard]] GEO::Attribute<T>& bind_temporary(
+            GEO::Attribute<T>& attr, GEO::AttributesManager& manager,
+            const std::string& name, const T initial
+        ) {
             if (!attr.is_bound()) {
                 if (manager.is_defined(name))
                     throw std::logic_error("CubeCover attribute name collision: " + name);
@@ -21,7 +25,7 @@ namespace geolio {
     SCOFCubeCover::SCOFCubeCover(GEO::Mesh& mesh, GEO::Attribute<double>& mesh_cc_uvw)
         : CubeCover(mesh, mesh_cc_uvw),
           facets_(mesh.cell_facets.attributes()),
-          attribute_id_(generate_random_string(22)) {
+          attribute_id_(generate_random_string(attribute_id_length)) {
     }
 
     SCOFCubeCover::~SCOFCubeCover() {
@@ -43,7 +47,7 @@ namespace geolio {
         if (mesh_cf_boundary_axis_.is_bound()) mesh_cf_boundary_axis_.destroy();
     }
 
-    CubeCover::FacetConstraints SCOFCubeCover::facet_constraints() const {
+    CubeCover::FacetConstraints SCOFCubeCover::facet_constraints() const noexcept {
         return {mesh_cf_matching_.is_bound() ? &mesh_cf_matching_ : nullptr,
                 mesh_cf_boundary_axis_.is_bound() ? &mesh_cf_boundary_axis_ : nullptr};
     }

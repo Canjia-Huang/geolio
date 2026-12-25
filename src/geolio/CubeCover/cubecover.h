@@ -19,7 +19,8 @@ namespace geolio
      * differ by a cube rotation and a constant translation. A geometric vertex can
      * therefore have different UVW coordinates in different cells.
      *
-     * Settings persist across calls. A successful solve replaces all corner coordinates.
+     * Solves read the instance settings and write to the caller-owned UVW attribute.
+     * Calls sharing the same output must be serialized.
      * If validation or the numerical solve fails, the previous output is preserved.
      * @warning Check Result::flipped_or_flat before using the map for mesh extraction.
      */
@@ -54,26 +55,6 @@ namespace geolio
         CubeCover(CubeCover&&) = delete;
         CubeCover& operator=(CubeCover&&) = delete;
 
-        /// Positive finite multiplier of target gradients. For unit frames, spacing is 1/scale.
-        double scale = 1.0;
-        /**
-         * @brief Nested constraints in Fig. 2 of Brückler et al. (2022),
-         * Volume Parametrization Quantization for Hexahedral Meshing.
-         * All modes use the 24 orientation-preserving cube rotations.
-         */
-        enum class Mode {
-            Seamless,         ///< Real-valued translations (Definition 2).
-            GridAutomorphism, ///< Integer translations only (Equation 3).
-            IntegerGridMap    ///< Also snap boundaries and singularities (Equations 4–5).
-        };
-
-        /// Target constraints. Check Result::flipped_or_flat separately for local validity.
-        Mode mode = Mode::IntegerGridMap;
-
-        /// Also enforce constant boundary coordinates in the first two modes.
-        /// These coordinates may be fractional. IntegerGridMap always aligns the boundary.
-        bool align_boundary = false;
-
         /// @brief Diagnostics for the final map, including any rounding and refitting.
         struct Result {
             /// Number of interior edges with nonidentity rotation around their link.
@@ -103,7 +84,7 @@ namespace geolio
          * The selected @ref mode determines which independent variables are rounded
          * before refitting the remaining coordinates. Seamless skips rounding.
          */
-        Result solve(std::span<const double> frames);
+        [[nodiscard]] Result solve(std::span<const double> frames) const;
 
         /**
          * @brief Fits a frame field stored as a Geogram cell attribute.
@@ -113,7 +94,7 @@ namespace geolio
          * @throws std::runtime_error If the solve or residual checks fail.
          * @see solve(std::span<const double>)
          */
-        Result solve(const GEO::Attribute<double>& frames);
+        [[nodiscard]] Result solve(const GEO::Attribute<double>& frames) const;
 
         /**
          * @brief Derives frames from a coarse hexahedral mesh and fits the UVW map.
@@ -127,7 +108,27 @@ namespace geolio
          * hex map. Derived classes may prescribe rotations. Inferred rotations are
          * local to this call and do not change the instance settings.
          */
-        Result solve_meta_mesh(const GEO::Mesh& meta);
+        [[nodiscard]] Result solve_meta_mesh(const GEO::Mesh& meta) const;
+
+        /// Positive finite multiplier of target gradients. For unit frames, spacing is 1/scale.
+        double scale = 1.0;
+        /**
+         * @brief Nested constraints in Fig. 2 of Brückler et al. (2022),
+         * Volume Parametrization Quantization for Hexahedral Meshing.
+         * All modes use the 24 orientation-preserving cube rotations.
+         */
+        enum class Mode {
+            Seamless,         ///< Real-valued translations (Definition 2).
+            GridAutomorphism, ///< Integer translations only (Equation 3).
+            IntegerGridMap    ///< Also snap boundaries and singularities (Equations 4–5).
+        };
+
+        /// Target constraints. Check Result::flipped_or_flat separately for local validity.
+        Mode mode = Mode::IntegerGridMap;
+
+        /// Also enforce constant boundary coordinates in the first two modes.
+        /// These coordinates may be fractional. IntegerGridMap always aligns the boundary.
+        bool align_boundary = false;
 
     protected:
         /// Read-only overrides indexed by mesh.cells.facet(cell, local_facet).
@@ -143,7 +144,7 @@ namespace geolio
          * @return Borrowed scalar cell-facet attributes valid throughout this solve.
          *         The default implementation infers both from the input.
          */
-        virtual FacetConstraints facet_constraints() const { return {}; }
+        [[nodiscard]] virtual FacetConstraints facet_constraints() const { return {}; }
 
         /// Borrowed tetrahedral domain.
         const GEO::Mesh& mesh_;
@@ -156,8 +157,11 @@ namespace geolio
          * @param[in] owner Containing hex per tet when a guide mesh is present.
          * @return Diagnostics after validating the corner coordinates.
          */
-        Result solve_impl(std::span<const double> frames, const GEO::Mesh* meta,
-                          std::span<const GEO::index_t> owner);
+        [[nodiscard]] Result solve_impl(
+            std::span<const double> frames,
+            const GEO::Mesh* meta,
+            std::span<const GEO::index_t> owner
+        ) const;
 
         /// Borrowed destination for local chart coordinates.
         GEO::Attribute<double>& mesh_cc_uvw_;

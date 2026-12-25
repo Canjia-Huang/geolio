@@ -38,7 +38,7 @@ namespace geolio {
          *         OCTAHEDRAL_ROTATIONS_3D. Each rotation maps from the cell
          *         owning mesh.cells.facet(c,lf) to its neighbor.
          */
-        GEO::Attribute<GEO::index_t>& matchings();
+        [[nodiscard]] GEO::Attribute<GEO::index_t>& matchings();
 
         /**
          * @brief Enables prescribed boundary alignment on first access.
@@ -46,14 +46,14 @@ namespace geolio {
          *         for constant U, V or W. IntegerGridMap requires an axis on
          *         every boundary face. Interior entries are ignored.
          */
-        GEO::Attribute<GEO::signed_index_t>& boundary_axes();
+        [[nodiscard]] GEO::Attribute<GEO::signed_index_t>& boundary_axes();
 
         /// Discards both prescribed inputs and restores automatic inference.
         void clear_constraints();
 
     protected:
         /// Supplies only those constraints explicitly requested by the caller.
-        FacetConstraints facet_constraints() const override;
+        [[nodiscard]] FacetConstraints facet_constraints() const noexcept override;
 
     private:
         GEO::AttributesManager& facets_;
