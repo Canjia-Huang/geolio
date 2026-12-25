@@ -66,8 +66,7 @@ namespace geolio::sh4
 
     Eigen::Matrix3d project(const Coefficients& target) {
         if (!target.allFinite()) {
-            LOG::ERROR("Non-finite SH coefficients");
-            throw std::invalid_argument("Non-finite SH coefficients");
+            LOG::Fail(std::invalid_argument("Non-finite SH coefficients"));
         }
 
         const double norm = target.cwiseAbs().maxCoeff();

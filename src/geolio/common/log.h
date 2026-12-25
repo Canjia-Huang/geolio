@@ -684,6 +684,18 @@ namespace geolio::LOG {
     ERROR(const Category &category, fmt::format_string<Args...> fmt, Args &&...args) -> ERROR<Args...>;
 
     /**
+     * @brief Log an exception at the caller's location and throw it by value.
+     * @param[in] error Concrete exception whose what() message is logged.
+     * @param[in] location Call site, captured automatically if omitted.
+     * @throws Exception A copy of the supplied exception.
+     */
+    template<typename Exception>
+    [[noreturn]] void Fail(const Exception &error, const detail::SourceLocation &location = {}) {
+        ERROR<const char *>("{}", error.what(), location);
+        throw error;
+    }
+
+    /**
      * @brief Logs a critical-level message, including the call-site location.
      * @details Wraps spdlog's critical logging so that each log statement
      *          automatically carries its compile-time source location. Given a

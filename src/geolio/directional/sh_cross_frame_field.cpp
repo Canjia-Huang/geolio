@@ -21,13 +21,6 @@ namespace geolio
         constexpr double relative_residual = 1e-8;
         constexpr GEO::index_t max_linear_iterations = 2000;
 
-        /// @brief Report invalid inputs and numerical failures at their origin.
-        template <typename Exception>
-        [[noreturn]] void fail(const Exception& error, const LOG::detail::SourceLocation& location = {}) {
-            LOG::ERROR<const char*>("{}", error.what(), location);
-            throw error;
-        }
-
         /// @brief One undirected edge of the tetrahedral dual graph.
         struct CellPair {
             GEO::index_t first;
@@ -58,7 +51,7 @@ namespace geolio
             /// @brief Build the selected degrees of freedom and check shared face connectivity.
             void initialize_dofs() {
                 if (mesh.vertices.dimension() < 3 || !mesh.cells.are_simplices())
-                    fail(std::invalid_argument("Expected a 3D tetrahedral mesh"));
+                    LOG::Fail(std::invalid_argument("Expected a 3D tetrahedral mesh"));
 
                 if (!cell_based)
                     face_dof.resize(mesh.cell_facets.nb());
@@ -83,13 +76,13 @@ namespace geolio
                         if (adjacent == GEO::NO_CELL)
                             continue;
                         if (adjacent >= mesh.cells.nb() || adjacent == c)
-                            fail(std::invalid_argument("Invalid tetrahedral adjacency"));
+                            LOG::Fail(std::invalid_argument("Invalid tetrahedral adjacency"));
 
                         const GEO::index_t opposite = mesh.cells.find_tet_facet(
                             adjacent, mesh.cells.tet_facet_vertex(c, lf, 2),
                             mesh.cells.tet_facet_vertex(c, lf, 1), mesh.cells.tet_facet_vertex(c, lf, 0));
                         if (opposite == GEO::NO_FACET || mesh.cells.tet_adjacent(adjacent, opposite) != c)
-                            fail(std::invalid_argument("Inconsistent tetrahedral face adjacency"));
+                            LOG::Fail(std::invalid_argument("Inconsistent tetrahedral face adjacency"));
 
                         if (c >= adjacent)
                             continue;
@@ -110,14 +103,14 @@ namespace geolio
                 for (CellPair& pair : pairs) {
                     const double distance2 = (centers[pair.first] - centers[pair.second]).squaredNorm();
                     if (!(distance2 > 0.) || !std::isfinite(distance2))
-                        fail(std::invalid_argument("Invalid distance between adjacent tetrahedron centers"));
+                        LOG::Fail(std::invalid_argument("Invalid distance between adjacent tetrahedron centers"));
 
                     pair.weight = (volumes[pair.first] + volumes[pair.second]) / distance2;
                     total += pair.weight;
                 }
 
                 if (!pairs.empty() && (!(total > 0.) || !std::isfinite(total)))
-                    fail(std::invalid_argument("Invalid aggregate cell smoothness weight"));
+                    LOG::Fail(std::invalid_argument("Invalid aggregate cell smoothness weight"));
                 for (CellPair& pair : pairs)
                     pair.weight /= total;
             }
@@ -138,7 +131,7 @@ namespace geolio
                 boundary_normal.resize(9, boundary_count);
                 const auto point = [&](const GEO::index_t v) -> Eigen::Vector3d {
                     if (v >= mesh.vertices.nb())
-                        fail(std::invalid_argument("Invalid tetrahedron vertex"));
+                        LOG::Fail(std::invalid_argument("Invalid tetrahedron vertex"));
                     if (mesh.vertices.single_precision())
                         return Eigen::Map<const Eigen::Vector3f>(mesh.vertices.single_precision_point_ptr(v))
                             .cast<double>();
@@ -155,7 +148,7 @@ namespace geolio
                     const double det = std::abs(D.determinant());
                     const double scale = D.cwiseAbs().maxCoeff();
                     if (!std::isfinite(det) || det <= min_relative_determinant * scale * scale * scale)
-                        fail(std::invalid_argument("Degenerate tetrahedron"));
+                        LOG::Fail(std::invalid_argument("Degenerate tetrahedron"));
                     volume += det / 6;
 
                     if (cell_based) {
@@ -185,7 +178,7 @@ namespace geolio
                 assert(boundary == boundary_count);
                 const double area = boundary_area.sum();
                 if (!(area > 0) || !std::isfinite(area) || !std::isfinite(volume))
-                    fail(std::invalid_argument("Invalid volume or boundary"));
+                    LOG::Fail(std::invalid_argument("Invalid volume or boundary"));
 
                 boundary_area /= area;
                 if (cell_based) {
@@ -290,7 +283,7 @@ namespace geolio
                     apply(p, weight, z);
                     const double curvature = p.cwiseProduct(z).sum();
                     if (!(curvature > 0))
-                        fail(std::runtime_error("SH initialization lost positive curvature"));
+                        LOG::Fail(std::runtime_error("SH initialization lost positive curvature"));
 
                     const double alpha = rz / curvature;
                     x += alpha * p;
@@ -303,7 +296,7 @@ namespace geolio
                     p = z + (next / rz) * p;
                     rz = next;
                 }
-                fail(std::runtime_error("SH initialization did not converge"));
+                LOG::Fail(std::runtime_error("SH initialization did not converge"));
             }
 
             /// @brief Project each relaxed unknown independently before joint smoothing.
@@ -354,24 +347,24 @@ namespace geolio
         ) const {
         if (!std::isfinite(initial_weight) || initial_weight <= 0 || !std::isfinite(alignment_weight) ||
             alignment_weight < 0)
-            fail(std::invalid_argument("Invalid SH weights"));
+            LOG::Fail(std::invalid_argument("Invalid SH weights"));
         if (!mesh_.cells.nb())
             return;
 
         if (coefficients == nullptr)
-            fail(std::invalid_argument("Expected a writable SH output buffer for a nonempty mesh"));
+            LOG::Fail(std::invalid_argument("Expected a writable SH output buffer for a nonempty mesh"));
 
         if (mesh_.cells.nb() > std::numeric_limits<GEO::index_t>::max() / 9 ||
             max_iterations > std::numeric_limits<int>::max())
-            fail(std::length_error("SH problem exceeds the supported index range"));
+            LOG::Fail(std::length_error("SH problem exceeds the supported index range"));
 
         if (discretization != Discretization::FaceBased && discretization != Discretization::CellBased)
-            fail(std::invalid_argument("Unknown SH discretization"));
+            LOG::Fail(std::invalid_argument("Unknown SH discretization"));
 
         SmoothField solver(mesh_, *this);
         solver.initialize_dofs();
         if (solver.count > std::numeric_limits<int>::max() / 3)
-            fail(std::length_error("Too many SH unknowns for HLBFGS"));
+            LOG::Fail(std::length_error("Too many SH unknowns for HLBFGS"));
 
         solver.precompute();
         solver.project_initial(initial_weight);
@@ -389,7 +382,7 @@ namespace geolio
             solver.funcgrad(n, x.data(), f, g.data());
         }
         if (!std::isfinite(f) || !g.allFinite() || !solver.q.allFinite())
-            fail(std::runtime_error("Nonfinite SH field after optimization"));
+            LOG::Fail(std::runtime_error("Nonfinite SH field after optimization"));
 
         if (discretization == Discretization::CellBased) {
             Eigen::Map<Eigen::Matrix<double, 9, Eigen::Dynamic>> output(coefficients, 9, mesh_.cells.nb());

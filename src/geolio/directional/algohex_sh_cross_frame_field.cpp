@@ -15,15 +15,6 @@ namespace geolio
     namespace
     {
         /**
-         * @brief Preserve the directional module's error reporting contract.
-         */
-        template <typename Exception>
-        [[noreturn]] void fail(const Exception& error, const LOG::detail::SourceLocation& location = {}) {
-            LOG::ERROR<const char*>("{}", error.what(), location);
-            throw error;
-        }
-
-        /**
          * @brief Directional constraint after eliminating both free Fourier coefficients.
          */
         struct Alignment {
@@ -58,10 +49,10 @@ namespace geolio
              */
             VertexGraph(const GEO::Mesh& mesh, double angle) : degree(mesh.vertices.nb()) {
                 if (!mesh.cells.are_simplices() || mesh.vertices.dimension() < 3)
-                    fail(std::invalid_argument("Expected a 3D tetrahedral mesh"));
+                    LOG::Fail(std::invalid_argument("Expected a 3D tetrahedral mesh"));
                 const auto point = [&](GEO::index_t v) -> Eigen::Vector3d {
                     if (v >= mesh.vertices.nb())
-                        fail(std::invalid_argument("Invalid vertex index"));
+                        LOG::Fail(std::invalid_argument("Invalid vertex index"));
                     if (mesh.vertices.single_precision())
                         return Eigen::Map<const Eigen::Vector3f>(mesh.vertices.single_precision_point_ptr(v))
                             .cast<double>();
@@ -76,7 +67,7 @@ namespace geolio
                         sides.col(i) = point(mesh.cells.vertex(c, i + 1)) - point(mesh.cells.vertex(c, 0));
                     const double scale = sides.cwiseAbs().maxCoeff();
                     if (!sides.allFinite() || scale == 0 || std::abs((sides / scale).determinant()) < 1e-14)
-                        fail(std::invalid_argument("Invalid tetrahedron"));
+                        LOG::Fail(std::invalid_argument("Invalid tetrahedron"));
                     for (GEO::index_t i = 0; i < 4; ++i) {
                         for (GEO::index_t j = 0; j < i; ++j)
                             edges.push_back(std::minmax(mesh.cells.vertex(c, i), mesh.cells.vertex(c, j)));
@@ -86,10 +77,10 @@ namespace geolio
                         const auto other = mesh.cells.tet_adjacent(c, i);
                         if (other != GEO::NO_CELL) {
                             if (other >= mesh.cells.nb() || other == c)
-                                fail(std::invalid_argument("Invalid adjacent cell"));
+                                LOG::Fail(std::invalid_argument("Invalid adjacent cell"));
                             const auto opposite = mesh.cells.find_tet_facet(other, face[2], face[1], face[0]);
                             if (opposite == GEO::NO_FACET || mesh.cells.tet_adjacent(other, opposite) != c)
-                                fail(std::invalid_argument("Inconsistent adjacency"));
+                                LOG::Fail(std::invalid_argument("Inconsistent adjacency"));
                             continue;
                         }
                         const Eigen::Vector3d normal = ((point(face[1]) - point(face[0])) / scale)
@@ -176,7 +167,7 @@ namespace geolio
             for (Eigen::Index i = 0; i < count; ++i) {
                 const auto factor = diagonal[i].llt();
                 if (factor.info() != Eigen::Success)
-                    fail(std::runtime_error("Singular vertex block"));
+                    LOG::Fail(std::runtime_error("Singular vertex block"));
                 inverse[i] = factor.solve(Eigen::Matrix<double, 9, 9>::Identity());
             }
             if (!linearize)
@@ -187,7 +178,7 @@ namespace geolio
             double previous = 0.;
             for (int iteration = 0; iteration < 2000; ++iteration) {
                 if (!residual.allFinite() || !field.allFinite())
-                    fail(std::runtime_error("Nonfinite vertex field iterate"));
+                    LOG::Fail(std::runtime_error("Nonfinite vertex field iterate"));
                 if (residual.squaredNorm() <= tolerance)
                     return;
                 for (Eigen::Index i = 0; i < count; ++i)
@@ -200,12 +191,12 @@ namespace geolio
                 multiply(direction);
                 const double denominator = direction.cwiseProduct(work).sum();
                 if (!(denominator > 0.))
-                    fail(std::runtime_error("Vertex field CG breakdown"));
+                    LOG::Fail(std::runtime_error("Vertex field CG breakdown"));
                 field += (product / denominator) * direction;
                 residual -= (product / denominator) * work;
                 previous = product;
             }
-            fail(std::runtime_error("Vertex field CG did not converge"));
+            LOG::Fail(std::runtime_error("Vertex field CG did not converge"));
         }
 
         /**
@@ -216,7 +207,7 @@ namespace geolio
             const double weight = settings.penalty * settings.penalty;
             if (!(settings.penalty > 0 && weight > 0 && std::isfinite(weight) &&
                   settings.dihedral_angle >= 0 && settings.dihedral_angle <= 180))
-                fail(std::invalid_argument("Invalid AlgoHex field settings"));
+                LOG::Fail(std::invalid_argument("Invalid AlgoHex field settings"));
             const VertexGraph graph(mesh, settings.dihedral_angle);
             Eigen::Matrix<double, 9, Eigen::Dynamic> field(9, mesh.vertices.nb());
             double previous = 0.;
@@ -239,7 +230,7 @@ namespace geolio
         if (!mesh_.vertices.nb())
             return;
         if (!coefficients)
-            fail(std::invalid_argument("Missing vertex SH output"));
+            LOG::Fail(std::invalid_argument("Missing vertex SH output"));
         Eigen::Map<Eigen::Matrix<double, 9, Eigen::Dynamic>> output(coefficients, 9, mesh_.vertices.nb());
         output = optimize(mesh_, *this);
     }
@@ -248,7 +239,7 @@ namespace geolio
         if (!mesh_.cells.nb())
             return;
         if (!coefficients)
-            fail(std::invalid_argument("Missing cell SH output"));
+            LOG::Fail(std::invalid_argument("Missing cell SH output"));
         const auto field = optimize(mesh_, *this);
         for (const GEO::index_t c : mesh_.cells) {
             sh4::Coefficients sum = sh4::Coefficients::Zero();
