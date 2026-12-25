@@ -3,7 +3,7 @@
 // Copyright (c) 2026 Graphics@XMU (https://graphics.xmu.edu.cn). All rights reserved.
 //
 #include "scof_cubecover.h"
-#include "cubecover_error.h"
+#include <geolio/common/log.h>
 #include <geolio/common/utils.h>
 #include <stdexcept>
 
@@ -13,7 +13,9 @@ namespace geolio {
 
         // Reject construction before CubeCover validates the mesh and output.
         [[noreturn]] const GEO::Mesh& require_scof_support() {
-            cubecover_detail::fail(std::logic_error("SCOFCubeCover is not implemented yet. Use CubeCover for automatic inference."));
+            const std::logic_error error("SCOFCubeCover is not implemented yet. Use CubeCover for automatic inference.");
+            LOG::ERROR("{}", error.what());
+            throw error;
         }
 
         /// Creates private storage on first access without adopting an existing attribute.
@@ -23,8 +25,11 @@ namespace geolio {
             const std::string& name, const T initial
         ) {
             if (!attr.is_bound()) {
-                if (manager.is_defined(name))
-                    cubecover_detail::fail(std::logic_error("CubeCover attribute name collision: " + name));
+                if (manager.is_defined(name)) {
+                    const std::logic_error error("CubeCover attribute name collision: " + name);
+                    LOG::ERROR("{}", error.what());
+                    throw error;
+                }
                 attr.bind(manager, name);
                 attr.fill(initial);
             }

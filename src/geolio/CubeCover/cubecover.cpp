@@ -3,7 +3,7 @@
 // Copyright (c) 2026 Graphics@XMU (https://graphics.xmu.edu.cn). All rights reserved.
 //
 #include "cubecover.h"
-#include "cubecover_error.h"
+#include <geolio/common/log.h>
 #include <geolio/common/octahedral_rotations.h>
 #include <Eigen/Dense>
 #include <Eigen/Sparse>
@@ -32,6 +32,21 @@ namespace geolio {
             std::numeric_limits<Eigen::SparseMatrix<double>::StorageIndex>::max()/18;
 
         /**
+         * @brief Logs a CubeCover failure once at its origin and throws the same exception.
+         * @tparam Exception Concrete exception type.
+         * @param[in] error Exception whose message is sent to the default logger.
+         * @param[in] location Source of the failure, forwarded by validation helpers.
+         * @throws Exception Always.
+         */
+        template <typename Exception>
+        [[noreturn]] void fail(
+            const Exception& error, const LOG::detail::SourceLocation& location = {}
+        ) {
+            LOG::ERROR<const char*>("{}",error.what(),location);
+            throw error;
+        }
+
+        /**
          * @brief Checks an input invariant.
          * @param[in] ok Condition that must hold.
          * @param[in] message Diagnostic for the caller.
@@ -41,7 +56,7 @@ namespace geolio {
         void require(
             const bool ok, const char* const message, const LOG::detail::SourceLocation& location = {}
         ) {
-            if (!ok) cubecover_detail::fail(std::invalid_argument(message),location);
+            if (!ok) fail(std::invalid_argument(message),location);
         }
 
         /**
@@ -191,10 +206,10 @@ namespace geolio {
             if (!normal.cols()) return Eigen::VectorXd(0);
             Eigen::SimplicialLDLT<Eigen::SparseMatrix<double>> solver(normal);
             if (solver.info()!=Eigen::Success || solver.vectorD().minCoeff()<=0)
-                cubecover_detail::fail(std::runtime_error("Singular CubeCover system"));
+                fail(std::runtime_error("Singular CubeCover system"));
             const Eigen::VectorXd x = solver.solve(rhs);
             if (solver.info()!=Eigen::Success || !x.allFinite())
-                cubecover_detail::fail(std::runtime_error("CubeCover solve failed"));
+                fail(std::runtime_error("CubeCover solve failed"));
             return x;
         }
 
@@ -216,7 +231,7 @@ namespace geolio {
             columns.reserve(integers.size());
             for (const GEO::index_t i : integers) {
                 if (std::abs(solution[i]) > std::numeric_limits<int>::max())
-                    cubecover_detail::fail(std::runtime_error("CubeCover value exceeds CoMISo rounding range"));
+                    fail(std::runtime_error("CubeCover value exceeds CoMISo rounding range"));
                 columns.push_back(static_cast<int>(i));
             }
             COMISO::MISolver::CSCMatrix matrix(normal.rows(),normal.cols());
@@ -328,9 +343,9 @@ namespace geolio {
         /// Validates the domain and attribute layout once per query.
         void validate_domain(const GEO::Mesh& mesh, const GEO::Attribute<double>& uvw) {
             if (mesh.vertices.dimension()!=3 || !mesh.cells.are_simplices() || mesh.cells.nb()==0)
-                cubecover_detail::fail(std::invalid_argument("Expected a nonempty tetrahedral domain in 3D"));
+                fail(std::invalid_argument("Expected a nonempty tetrahedral domain in 3D"));
             if (!uvw.is_bound() || uvw.dimension()!=3 || uvw.size()!=mesh.cell_corners.nb())
-                cubecover_detail::fail(std::invalid_argument("Expected three UVW components per cell corner"));
+                fail(std::invalid_argument("Expected three UVW components per cell corner"));
         }
 
         /// Corresponding physical and parameter-space edges, based at corner zero.
@@ -355,13 +370,13 @@ namespace geolio {
                 }
                 signed_volume6 = physical.determinant();
                 if (!std::isfinite(signed_volume6) || signed_volume6==0 || !parametric.allFinite())
-                    cubecover_detail::fail(std::invalid_argument("Degenerate physical cell or nonfinite coordinates"));
+                    fail(std::invalid_argument("Degenerate physical cell or nonfinite coordinates"));
             }
 
             /// Signed volume ratio avoids inverting the physical edge matrix.
             [[nodiscard]] double determinant() const {
                 const double det = parametric.determinant()/signed_volume6;
-                if (!std::isfinite(det)) cubecover_detail::fail(std::overflow_error("Nonfinite UVW Jacobian determinant"));
+                if (!std::isfinite(det)) fail(std::overflow_error("Nonfinite UVW Jacobian determinant"));
                 return det;
             }
         };
@@ -379,19 +394,19 @@ namespace geolio {
         ) {
             validate_domain(mesh,uvw);
             if (frames.size()!=std::size_t(9)*mesh.cells.nb() || !std::isfinite(scale) || scale<=0)
-                cubecover_detail::fail(std::invalid_argument("Invalid frame count or scale"));
+                fail(std::invalid_argument("Invalid frame count or scale"));
             GradientFit fit;
             for (const GEO::index_t t : mesh.cells) {
                 const CellMap cell(mesh,uvw,t);
                 const double volume = std::abs(cell.signed_volume6)/6;
                 const Eigen::Matrix3d jacobian = cell.parametric*cell.physical.inverse();
                 const Eigen::Matrix3d target = Eigen::Map<const Eigen::Matrix3d>(frames.data()+std::size_t(9)*t).transpose();
-                if (!target.allFinite()) cubecover_detail::fail(std::invalid_argument("Nonfinite target gradient"));
+                if (!target.allFinite()) fail(std::invalid_argument("Nonfinite target gradient"));
                 fit.energy += volume*(jacobian-scale*target).squaredNorm();
                 fit.volume += volume;
             }
             if (!std::isfinite(fit.energy) || !std::isfinite(fit.volume) || fit.volume==0)
-                cubecover_detail::fail(std::overflow_error("Nonfinite energy or invalid total volume"));
+                fail(std::overflow_error("Nonfinite energy or invalid total volume"));
             return fit;
         }
     } // namespace
@@ -438,7 +453,7 @@ namespace geolio {
         const auto dof = [&cells](const GEO::index_t t, const GEO::index_t v, const GEO::index_t k) {
             for (GEO::index_t i=0; i<4; ++i)
                 if (cells.vertex(t,i)==v) return 12*t+3*i+k;
-            cubecover_detail::fail(std::logic_error("Invalid face incidence"));
+            fail(std::logic_error("Invalid face incidence"));
         };
         std::vector<Tet> tets(n);
         std::map<std::array<GEO::index_t, 3>,Face> faces;
@@ -612,7 +627,7 @@ namespace geolio {
                     entries.emplace_back(row,12*t+3*i+k,weight*tets[t].grad(j,i));
             }
         }
-        if (!g.allFinite()) cubecover_detail::fail(std::runtime_error("Nonfinite CubeCover target"));
+        if (!g.allFinite()) fail(std::runtime_error("Nonfinite CubeCover target"));
         Eigen::SparseMatrix<double> d(9*n,priority.size());
         d.setFromTriplets(entries.begin(),entries.end());
         const Eigen::SparseMatrix<double> reduced = d*p;
@@ -647,14 +662,14 @@ namespace geolio {
                 break;
             }
             default:
-                cubecover_detail::fail(std::invalid_argument("Invalid CubeCover integer solver"));
+                fail(std::invalid_argument("Invalid CubeCover integer solver"));
             }
         }
         const Eigen::VectorXd x = p*y;
-        if (!x.allFinite()) cubecover_detail::fail(std::runtime_error("Nonfinite CubeCover solution"));
+        if (!x.allFinite()) fail(std::runtime_error("Nonfinite CubeCover solution"));
         const auto check = [](const double v) {
             if (!std::isfinite(v) || std::abs(v)>constraint_tolerance)
-                cubecover_detail::fail(std::runtime_error("CubeCover constraints violated after elimination or rounding"));
+                fail(std::runtime_error("CubeCover constraints violated after elimination or rounding"));
         };
         for (const auto& row : constraints) {
             double residual = 0;
@@ -738,7 +753,7 @@ namespace geolio {
     double CubeCover::parametrization_rms_error(const std::span<const double> frames) const {
         const auto fit = gradient_fit(mesh_,mesh_cc_uvw_,frames,scale);
         const double rms = std::sqrt(fit.energy/fit.volume);
-        if (!std::isfinite(rms)) cubecover_detail::fail(std::overflow_error("Nonfinite RMS error"));
+        if (!std::isfinite(rms)) fail(std::overflow_error("Nonfinite RMS error"));
         return rms;
     }
 } // namespace geolio
