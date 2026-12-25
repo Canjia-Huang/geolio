@@ -7,6 +7,7 @@
 #include <map>
 #include <queue>
 #include <stdexcept>
+#include <vector>
 
 namespace geolio {
 
@@ -269,11 +270,12 @@ namespace geolio {
     }
 
     CubeCover::Result CubeCover::solve(std::span<const double> frames) {
-        return solve_impl(frames, matchings);
+        return solve_impl(frames, nullptr, {});
     }
 
     CubeCover::Result CubeCover::solve_impl(std::span<const double> frames,
-                                            std::span<const index_t> face_matchings) {
+                                            const GEO::Mesh* meta,
+                                            std::span<const index_t> owner) {
         const auto& cells = mesh_.cells;
         const index_t n = cells.nb();
         require(mode == Mode::Seamless || mode == Mode::GridAutomorphism ||
@@ -287,9 +289,12 @@ namespace geolio {
                 mesh_cc_uvw_.size()==mesh_.cell_corners.nb(), "Invalid UVW output");
         require(frames.size()==9*cells.nb() && std::isfinite(scale) && scale>0,
                 "Invalid frame count or scale");
-        require((face_matchings.empty() || face_matchings.size()==4*cells.nb()) &&
-                (boundary_axes.empty() || boundary_axes.size()==4*cells.nb()),
-                "Expected four facet entries per cell");
+        const auto [matchings, boundary_axes] = facet_constraints();
+        const auto valid = [&](const auto* attr) {
+            return !attr || (attr->is_bound() && attr->dimension()==1 &&
+                             attr->size()==mesh_.cell_facets.nb());
+        };
+        require(valid(matchings) && valid(boundary_axes), "Expected scalar cell-facet constraints");
         auto point = [&](index_t v) {
             const auto p = mesh_.vertices.point(v);
             return Vec(p[0],p[1],p[2]);
@@ -323,7 +328,7 @@ namespace geolio {
                 std::sort(tri.begin(),tri.end());
                 auto& f = faces[tri];
                 require(f.b==GEO::NO_FACET,"Non-manifold face");
-                (f.a==GEO::NO_FACET ? f.a : f.b) = 4*t+i;
+                (f.a==GEO::NO_FACET ? f.a : f.b) = cells.facet(t,i);
                 for (index_t j=0; j<i; ++j) {
                     Edge edge{cells.vertex(t,i),cells.vertex(t,j)};
                     std::sort(edge.begin(),edge.end());
@@ -341,21 +346,26 @@ namespace geolio {
             index_t a = f.a/4;
             if (f.b!=GEO::NO_FACET) {
                 index_t b = f.b/4;
-                if (face_matchings.empty()) f.r = closest(tets[a].frame,tets[b].frame);
-                else {
-                    f.r = rotation(face_matchings[f.a]);
-                    require(f.r.transpose()==rotation(face_matchings[f.b]),"Inconsistent inverse matching");
+                if (matchings) {
+                    f.r = rotation((*matchings)[f.a]);
+                    require(f.r.transpose()==rotation((*matchings)[f.b]),"Inconsistent inverse matching");
+                } else if (meta) {
+                    // Tets in one hex already use the same coordinate system.
+                    if (owner[a]!=owner[b])
+                        f.r = rotation(meta_rotation(*meta,owner[a],owner[b],tets[a].frame,tets[b].frame));
+                } else {
+                    f.r = closest(tets[a].frame,tets[b].frame);
                 }
                 adj[a].push_back(&f);
                 adj[b].push_back(&f);
             } else if (snap_grid || align_boundary) {
                 index_t k;
-                if (boundary_axes.empty()) {
+                if (!boundary_axes) {
                     Vec normal = (point(tri[1])-point(tri[0])).cross(point(tri[2])-point(tri[0]));
                     Vec scores = (tets[a].frame.rowwise().normalized()*normal).cwiseAbs();
                     scores.maxCoeff(&k);
                 } else {
-                    const int axis = boundary_axes[f.a];
+                    const GEO::signed_index_t axis = (*boundary_axes)[f.a];
                     if (axis == -1 && !snap_grid) continue;
                     require(axis >= 0 && axis < 3,"Invalid boundary axis");
                     k = static_cast<index_t>(axis);
@@ -544,27 +554,7 @@ namespace geolio {
             }
             require(owner[t]!=GEO::NO_CELL,"No valid enclosing meta-hex at tetrahedron barycenter");
         }
-        if (!matchings.empty()) return solve(frames);
-
-        // These matchings belong only to the current meta-mesh.
-        std::vector<index_t> generated(4*cells.nb());
-        std::map<Triangle,index_t> first;
-        for (index_t f=0; f<generated.size(); ++f) {
-            Triangle tri;
-            for (index_t j=0; j<3; ++j) tri[j] = cells.facet_vertex(f/4,f%4,j);
-            std::sort(tri.begin(),tri.end());
-            auto [it,inserted] = first.emplace(tri,f);
-            if (inserted) continue;
-            index_t g = it->second, a = g/4, b = f/4;
-            if (owner[a]==owner[b]) continue;
-            index_t id = meta_rotation(meta,owner[a],owner[b],
-                Eigen::Map<const Mat>(frames.data()+9*a).transpose(),
-                Eigen::Map<const Mat>(frames.data()+9*b).transpose());
-            generated[g] = id;
-            for (index_t j=0; j<24; ++j)
-                if (rotation(j)==rotation(id).transpose()) generated[f] = j;
-        }
-        return solve_impl(frames, generated);
+        return solve_impl(frames, &meta, owner);
     }
 
 } // namespace geolio

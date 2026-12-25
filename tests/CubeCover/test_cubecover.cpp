@@ -1,24 +1,27 @@
 #include <geolio/CubeCover/cubecover.h>
+#include <geolio/CubeCover/scof_cubecover.h>
 #include <geolio/common/octahedral_rotations.h>
 #include <gtest/gtest.h>
 #include <algorithm>
 #include <cmath>
 #include <limits>
-#include <optional>
+#include <memory>
+#include <set>
 
 namespace {
 using namespace GEO;
 using geolio::CubeCover;
+using geolio::SCOFCubeCover;
 using Mode = CubeCover::Mode;
 struct CubeCoverTest : testing::Test {
     Mesh mesh;
     Attribute<double> out;
-    std::optional<CubeCover> solver;
+    std::unique_ptr<CubeCover> solver;
     std::vector<double> frames;
 
     void setup() {
         out.create_vector_attribute(mesh.cell_corners.attributes(),"uvw",3);
-        solver.emplace(mesh,out);
+        solver = std::make_unique<CubeCover>(mesh,out);
         for (index_t t=0; t<mesh.cells.nb(); ++t)
             frames.insert(frames.end(),{1,0,0,0,1,0,0,0,1});
     }
@@ -33,6 +36,17 @@ struct CubeCoverTest : testing::Test {
         int ring[] = {1,3,2,6,4,5,1};
         for (int i=0; i<6; ++i) mesh.cells.create_tet(0,ring[i],ring[i+1],7);
         setup();
+    }
+    SCOFCubeCover& use_scof() {
+        auto scof = std::make_unique<SCOFCubeCover>(mesh,out);
+        auto& instance = *scof;
+        solver = std::move(scof);
+        return instance;
+    }
+    std::set<std::string> facet_attributes() const {
+        GEO::vector<std::string> names;
+        mesh.cell_facets.attributes().list_attribute_names(names);
+        return {names.begin(),names.end()};
     }
     CubeCover::Result run() { return solver->solve(frames); }
     vec3 uv(int t,int v) {
@@ -85,14 +99,16 @@ TEST_F(CubeCoverTest, ContinuousThenSnap) {
 
 TEST_F(CubeCoverTest, ExplicitBoundaryWithFreeInteriorVariables) {
     tet();
-    solver->boundary_axes.assign(4,-1);
+    auto& axes = use_scof().boundary_axes();
+    EXPECT_EQ(axes.size(),mesh.cell_facets.nb());
+    EXPECT_EQ(axes[0],-1);
     EXPECT_THROW(run(),std::invalid_argument);
     solver->mode = Mode::GridAutomorphism;
     solver->align_boundary = true;
     for (int f=0; f<4; ++f) {
         bool on_plane = true;
         for (int i=0; i<3; ++i) on_plane &= mesh.cells.facet_vertex(0,f,i)!=3;
-        if (on_plane) solver->boundary_axes[f] = 2;
+        if (on_plane) axes[mesh.cells.facet(0,f)] = 2;
     }
     solver->scale = 1.3;
     EXPECT_LT(run().rms_error,1e-10);
@@ -130,13 +146,14 @@ TEST_F(CubeCoverTest, SingularEdgeAndInverseMatching) {
         mesh.vertices.create_vertex(p);
     for (int i=0; i<4; ++i) mesh.cells.create_tet(0,1,i+2,2+(i+1)%4);
     setup();
+    auto& matching = use_scof().matchings();
     solver->mode = Mode::Seamless;
-    solver->matchings.assign(16,0);
+    matching.fill(0);
     auto seam = [&](int t) {
         for (int f=0; f<4; ++f) {
             bool found = true;
             for (int i=0; i<3; ++i) found &= mesh.cells.facet_vertex(t,f,i)<=2;
-            if (found) return 4*t+f;
+            if (found) return mesh.cells.facet(t,f);
         }
         throw std::logic_error("No seam");
     };
@@ -148,11 +165,11 @@ TEST_F(CubeCoverTest, SingularEdgeAndInverseMatching) {
     }
     ASSERT_NE(forward, NO_INDEX);
     ASSERT_NE(backward, NO_INDEX);
-    solver->matchings[seam(0)] = NO_INDEX;
+    matching[seam(0)] = NO_INDEX;
     EXPECT_THROW(run(),std::invalid_argument);
-    solver->matchings[seam(0)] = forward;
+    matching[seam(0)] = forward;
     EXPECT_THROW(run(),std::invalid_argument);
-    solver->matchings[seam(3)] = backward;
+    matching[seam(3)] = backward;
     auto result = run();
     EXPECT_EQ(result.singular_edges,1u);
     for (int t=0; t<4; ++t) {
@@ -189,7 +206,8 @@ TEST_F(CubeCoverTest, FigureTwoTransitionAndSingularityConstraints) {
         {1.2,-0.6,0, 0,0.6,0, 0,0,1},
         {0.6,0,0, -0.6,1.2,0, 0,0,1}
     };
-    solver->matchings.assign(36,0);
+    auto& matching = use_scof().matchings();
+    matching.fill(0);
     index_t ccw = NO_INDEX, cw = NO_INDEX;
     for (index_t i=0; i<24; ++i) {
         const auto& r = geolio::OCTAHEDRAL_ROTATIONS_3D[i];
@@ -206,7 +224,7 @@ TEST_F(CubeCoverTest, FigureTwoTransitionAndSingularityConstraints) {
                 auto v = mesh.cells.facet_vertex(t,f,j)%4;
                 seam &= (v==0 || v==3);
             }
-            if (seam) solver->matchings[4*t+f] = t<3 ? cw : ccw;
+            if (seam) matching[mesh.cells.facet(t,f)] = t<3 ? cw : ccw;
         }
     }
     mesh.cells.connect();
@@ -238,7 +256,7 @@ TEST_F(CubeCoverTest, FigureTwoTransitionAndSingularityConstraints) {
             }
             if (u<t) continue;
             ++interior;
-            const auto& r = geolio::OCTAHEDRAL_ROTATIONS_3D[solver->matchings[4*t+f]];
+            const auto& r = geolio::OCTAHEDRAL_ROTATIONS_3D[matching[mesh.cells.facet(t,f)]];
             vec3 gap;
             for (index_t j=0; j<3; ++j) {
                 auto v = mesh.cells.facet_vertex(t,f,j);
@@ -290,12 +308,10 @@ TEST_F(CubeCoverTest, RejectInvalidOptions) {
     solver->scale = 0;
     EXPECT_THROW(run(),std::invalid_argument);
     solver->scale = 1;
-    solver->boundary_axes = {3,3,3,3};
+    auto& axes = use_scof().boundary_axes();
+    axes.fill(3);
     EXPECT_THROW(run(),std::invalid_argument);
-    solver->boundary_axes.assign(4,-2);
-    EXPECT_THROW(run(),std::invalid_argument);
-    solver->boundary_axes.clear();
-    solver->matchings = {0};
+    axes.fill(-2);
     EXPECT_THROW(run(),std::invalid_argument);
 }
 
@@ -407,14 +423,78 @@ TEST_F(CubeCoverTest, InstanceSettingsAndTemporaryMatchings) {
     solver->scale = 1.5;
     solver->mode = Mode::Seamless;
     EXPECT_NEAR(solver->solve_meta_mesh(meta).min_determinant,3.375,1e-10);
-    EXPECT_TRUE(solver->matchings.empty());
+    EXPECT_TRUE(facet_attributes().empty());
     EXPECT_NEAR(run().min_determinant,3.375,1e-10);
 
     CubeCover other(mesh,out);
     EXPECT_NEAR(other.solve(frames).min_determinant,1,1e-10);
-    solver->matchings.assign(4*mesh.cells.nb(),0);
-    EXPECT_NEAR(solver->solve_meta_mesh(meta).min_determinant,3.375,1e-10);
-    EXPECT_EQ(solver->matchings,std::vector<index_t>(4*mesh.cells.nb(),0));
+}
+
+TEST_F(CubeCoverTest, IndependentFacetAttributesAndVirtualDestruction) {
+    cube();
+    auto& manager = mesh.cell_facets.attributes();
+    Attribute<index_t> existing(manager,"CubeCover:matching:user");
+    existing.fill(21);
+    const auto initial = facet_attributes();
+    auto& first = use_scof();
+    EXPECT_EQ(facet_attributes(),initial);
+    auto& rotations = first.matchings();
+    EXPECT_EQ(rotations.size(),mesh.cell_facets.nb());
+    EXPECT_EQ(rotations[0],NO_INDEX);
+    rotations.fill(0);
+    first.boundary_axes().fill(2);
+    const auto with_first = facet_attributes();
+    EXPECT_EQ(with_first.size(),initial.size()+2);
+    {
+        SCOFCubeCover second(mesh,out);
+        second.matchings().fill(1);
+        second.boundary_axes().fill(0);
+        EXPECT_EQ(facet_attributes().size(),initial.size()+4);
+        EXPECT_EQ(first.matchings()[0],0u);
+        EXPECT_EQ(first.boundary_axes()[0],2);
+        solver.reset(); // Delete the first SCOF instance through CubeCover*.
+        EXPECT_EQ(facet_attributes().size(),initial.size()+2);
+        EXPECT_EQ(second.matchings()[0],1u);
+        EXPECT_EQ(second.boundary_axes()[0],0);
+    }
+    EXPECT_EQ(facet_attributes(),initial);
+    EXPECT_EQ(existing[0],21u);
+    EXPECT_TRUE(out.is_bound());
+    EXPECT_TRUE(mesh.cell_corners.attributes().is_defined("uvw"));
+}
+
+TEST_F(CubeCoverTest, RejectIncompleteSCOFAndRestoreInference) {
+    cube();
+    const auto initial = facet_attributes();
+    auto& scof = use_scof();
+    scof.matchings();
+    out[0] = 123;
+    EXPECT_THROW(run(),std::invalid_argument);
+    EXPECT_EQ(out[0],123);
+    scof.clear_constraints();
+    EXPECT_EQ(facet_attributes(),initial);
+    EXPECT_LT(run().rms_error,1e-10);
+    EXPECT_EQ(scof.matchings()[0],NO_INDEX);
+    EXPECT_THROW(run(),std::invalid_argument);
+    solver.reset();
+    EXPECT_EQ(facet_attributes(),initial);
+}
+
+TEST_F(CubeCoverTest, PrescribedMatchingOverridesMetaMeshAndAttributeFrames) {
+    cube();
+    Mesh meta;
+    for (index_t i=0; i<8; ++i) meta.vertices.create_vertex(mesh.vertices.point(i));
+    meta.cells.create_hex(0,1,2,3,4,5,6,7);
+    Attribute<double> field;
+    field.create_vector_attribute(mesh.cells.attributes(),"frames",9);
+    std::copy(frames.begin(),frames.end(),field.data());
+    auto& matching = use_scof().matchings();
+    EXPECT_THROW(solver->solve_meta_mesh(meta),std::invalid_argument);
+    EXPECT_THROW(solver->solve(field),std::invalid_argument);
+    matching.fill(0);
+    EXPECT_LT(solver->solve_meta_mesh(meta).rms_error,1e-10);
+    EXPECT_LT(solver->solve(field).rms_error,1e-10);
+    EXPECT_EQ(facet_attributes().size(),1u);
 }
 
 TEST_F(CubeCoverTest, RegularLattice) {

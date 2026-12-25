@@ -5,7 +5,6 @@
 #ifndef GEOLIO_CUBECOVER_H
 #define GEOLIO_CUBECOVER_H
 #include <cassert>
-#include <vector>
 #include <span>
 #include <geogram/mesh/mesh.h>
 
@@ -46,6 +45,15 @@ namespace geolio
             assert(mesh_cc_uvw_.size() == mesh_.cell_corners.nb());
         }
 
+        /// Allows derived integrators to release their own mesh attributes.
+        virtual ~CubeCover() = default;
+
+        /// Each solver borrows its domain and output and has a unique lifetime.
+        CubeCover(const CubeCover&) = delete;
+        CubeCover& operator=(const CubeCover&) = delete;
+        CubeCover(CubeCover&&) = delete;
+        CubeCover& operator=(CubeCover&&) = delete;
+
         /// Positive finite multiplier of target gradients. For unit frames, spacing is 1/scale.
         double scale = 1.0;
         /**
@@ -65,26 +73,6 @@ namespace geolio
         /// Also enforce constant boundary coordinates in the first two modes.
         /// These coordinates may be fractional. IntegerGridMap always aligns the boundary.
         bool align_boundary = false;
-
-        /**
-         * @brief Optional directed face rotations, indexed by `4 * cell + local_facet`.
-         *
-         * Supply four entries per tetrahedron. Each interior entry indexes
-         * OCTAHEDRAL_ROTATIONS_3D and maps this chart to its neighbor. Opposite
-         * entries must be inverses. Boundary entries are ignored.
-         * Leave empty to infer rotations from the frames or the meta-mesh.
-         */
-        std::vector<GEO::index_t> matchings;
-        /**
-         * @brief Optional boundary coordinate per directed facet, indexed like @ref matchings.
-         *
-         * Use 0, 1 or 2 to hold U, V or W constant. In the two relaxed modes,
-         * -1 leaves a triangle free when @ref align_boundary is enabled.
-         * IntegerGridMap requires a coordinate on every boundary triangle.
-         * If empty, select the frame axis closest to the face normal up to sign.
-         * Interior entries are ignored.
-         */
-        std::vector<int> boundary_axes;
 
         /// @brief Diagnostics for the final map, including any rounding and refitting.
         struct Result {
@@ -136,22 +124,41 @@ namespace geolio
          * @throws std::runtime_error If the solve or residual checks fail.
          *
          * At each barycenter, use the inverse Jacobian of the first valid trilinear
-         * hex map. Explicit @ref matchings take precedence. Inferred rotations are
+         * hex map. Derived classes may prescribe rotations. Inferred rotations are
          * local to this call and do not change the instance settings.
          */
         Result solve_meta_mesh(const GEO::Mesh& meta);
 
-    private:
+    protected:
+        /// Read-only overrides indexed by mesh.cells.facet(cell, local_facet).
+        struct FacetConstraints {
+            /// Directed cube rotations. Null selects frame or meta-mesh matching.
+            const GEO::Attribute<GEO::index_t>* matchings = nullptr;
+            /// Boundary axes 0..2 or -1 for free. Null selects the nearest normal.
+            const GEO::Attribute<GEO::signed_index_t>* boundary_axes = nullptr;
+        };
+
         /**
-         * @brief Assembles and solves the constrained gradient fit for both input paths.
-         * @param[in] frames Row-major gradient triples in tetrahedron order.
-         * @param[in] face_matchings Directed rotation indices, or empty for closest-frame matching.
-         * @return Diagnostics after validating the corner coordinates.
+         * @brief Lets field-specific subclasses supply discrete constraints.
+         * @return Borrowed scalar cell-facet attributes valid throughout this solve.
+         *         The default implementation infers both from the input.
          */
-        Result solve_impl(std::span<const double> frames, std::span<const GEO::index_t> face_matchings);
+        virtual FacetConstraints facet_constraints() const { return {}; }
 
         /// Borrowed tetrahedral domain.
         const GEO::Mesh& mesh_;
+
+    private:
+        /**
+         * @brief Assembles the common constrained gradient fit.
+         * @param[in] frames Row-major gradient triples in tetrahedron order.
+         * @param[in] meta Optional guide mesh for matching neighboring charts.
+         * @param[in] owner Containing hex per tet when a guide mesh is present.
+         * @return Diagnostics after validating the corner coordinates.
+         */
+        Result solve_impl(std::span<const double> frames, const GEO::Mesh* meta,
+                          std::span<const GEO::index_t> owner);
+
         /// Borrowed destination for local chart coordinates.
         GEO::Attribute<double>& mesh_cc_uvw_;
     };
