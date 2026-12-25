@@ -52,7 +52,7 @@ namespace geolio
 
     private:
         /// @brief Writes nine consecutive coefficients per cell into validated storage.
-        void compute_into(double* coefficients) const;
+        void compute_impl(double* coefficients) const;
     };
 }
 

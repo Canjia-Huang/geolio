@@ -258,8 +258,9 @@ namespace geolio
     void SphericalHarmonicsCrossFrameField::compute(
         std::vector<double>& coefficients
         ) const {
-        assert(coefficients.size() == 9 * static_cast<std::size_t>(mesh_.cells.nb()));
-        compute_into(coefficients.data());
+        if (coefficients.size() != 9*mesh_.cells.nb())
+            fail(std::invalid_argument("Expected nine SH coefficients per tetrahedron"));
+        compute_impl(coefficients.data());
     }
 
     void SphericalHarmonicsCrossFrameField::compute(
@@ -269,10 +270,10 @@ namespace geolio
             coefficients.size() != mesh_.cells.nb())
             fail(std::invalid_argument("Expected nine SH coefficients per tetrahedron"));
 
-        compute_into(mesh_.cells.nb() ? &coefficients[0] : nullptr);
+        compute_impl(mesh_.cells.nb() ? &coefficients[0] : nullptr);
     }
 
-    void SphericalHarmonicsCrossFrameField::compute_into(
+    void SphericalHarmonicsCrossFrameField::compute_impl(
         double* const coefficients
         ) const {
         if (!std::isfinite(initial_weight) || initial_weight <= 0 || !std::isfinite(alignment_weight) ||
