@@ -6,6 +6,8 @@
 #include <geolio/CubeCover/scof_cubecover.h>
 #include <geolio/common/octahedral_rotations.h>
 #include <gtest/gtest.h>
+#include <spdlog/sinks/ringbuffer_sink.h>
+#include <spdlog/spdlog.h>
 #include <algorithm>
 #include <array>
 #include <initializer_list>
@@ -369,6 +371,28 @@ TEST_F(CubeCoverTest, CollapsedGridReported) {
     run();
     EXPECT_FALSE(solver->is_locally_injective());
     EXPECT_EQ(solver->count_flipped_tets(true),6u);
+}
+
+TEST_F(CubeCoverTest, LogsEachFailureOnce) {
+    tet();
+    const auto capture = std::make_shared<spdlog::sinks::ringbuffer_sink_mt>(8);
+    capture->set_pattern("%l %v");
+    auto& sinks = spdlog::default_logger()->sinks();
+    sinks.push_back(capture);
+    EXPECT_NO_THROW(run());
+    solver->scale = 0;
+    EXPECT_THROW(run(),std::invalid_argument);
+    solver->scale = std::numeric_limits<double>::max();
+    frames[0] = 2;
+    EXPECT_THROW(run(),std::runtime_error);
+    EXPECT_THROW(SCOFCubeCover(mesh,out),std::logic_error);
+    sinks.pop_back();
+
+    const auto entries = capture->last_formatted();
+    ASSERT_EQ(entries.size(),3u);
+    EXPECT_TRUE(entries[0].starts_with("error Invalid frame count or scale"));
+    EXPECT_TRUE(entries[1].starts_with("error Nonfinite CubeCover target"));
+    EXPECT_TRUE(entries[2].starts_with("error SCOFCubeCover is not implemented yet"));
 }
 
 TEST_F(CubeCoverTest, RejectMalformedFieldWithoutWriting) {
