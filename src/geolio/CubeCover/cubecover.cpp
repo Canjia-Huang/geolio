@@ -276,6 +276,10 @@ namespace geolio {
                                             std::span<const index_t> face_matchings) {
         const auto& cells = mesh_.cells;
         const index_t n = cells.nb();
+        require(mode == Mode::Seamless || mode == Mode::GridAutomorphism ||
+                mode == Mode::IntegerGridMap, "Invalid CubeCover mode");
+        const bool snap_grid = mode == Mode::IntegerGridMap;
+        const bool integer_transitions = mode != Mode::Seamless;
         require(n <= max_tets, "CubeCover system exceeds the sparse index range");
         require(n>0 && cells.are_simplices() && mesh_.vertices.dimension()==3,
                 "Expected a nonempty 3D tetrahedral mesh");
@@ -330,6 +334,8 @@ namespace geolio {
 
         std::vector<std::vector<Face*>> adj(n);
         std::vector<Row> constraints;
+        // 0: continuous, 1: transition translation, 2: grid-aligned coordinate.
+        // Retain gap variables during elimination even in the continuous solve.
         std::vector<index_t> priority(12*n,0);
         for (auto& [tri,f] : faces) {
             index_t a = f.a/4;
@@ -342,7 +348,7 @@ namespace geolio {
                 }
                 adj[a].push_back(&f);
                 adj[b].push_back(&f);
-            } else if (align_boundary) {
+            } else if (snap_grid || align_boundary) {
                 index_t k;
                 if (boundary_axes.empty()) {
                     Vec normal = (point(tri[1])-point(tri[0])).cross(point(tri[2])-point(tri[0]));
@@ -350,15 +356,15 @@ namespace geolio {
                     scores.maxCoeff(&k);
                 } else {
                     const int axis = boundary_axes[f.a];
-                    if (axis == -1) continue;
+                    if (axis == -1 && !snap_grid) continue;
                     require(axis >= 0 && axis < 3,"Invalid boundary axis");
                     k = static_cast<index_t>(axis);
                 }
                 index_t base = dof(a,tri[0],k);
-                priority[base] = 2;
+                if (snap_grid) priority[base] = 2;
                 for (index_t j=1; j<3; ++j) {
                     index_t id = dof(a,tri[j],k);
-                    priority[id] = 2;
+                    if (snap_grid) priority[id] = 2;
                     constraints.push_back({{base,1},{id,-1}});
                 }
             }
@@ -398,6 +404,9 @@ namespace geolio {
             index_t axis = 0;
             while (axis<3 && loop(axis,axis)!=1) ++axis;
             require(axis<3,"Singular edge has no fixed coordinate axis");
+            // Holonomy fixes the edge direction in every mode. Integer gaps
+            // alone may leave its two transverse coordinates half-integral.
+            if (!snap_grid) continue;
             for (const auto& [t,r] : transport)
                 for (index_t k=0; k<3; ++k) if (r(k,axis)==0)
                     for (index_t v : edge) priority[dof(t,v,k)] = 2;
@@ -463,7 +472,7 @@ namespace geolio {
         d.setFromTriplets(entries.begin(),entries.end());
         Sparse reduced = d*p;
         Eigen::VectorXd y = fit(reduced,g);
-        if (integer_grid) {
+        if (integer_transitions) {
             std::vector<index_t> continuous;
             for (index_t i=0; i<free.size(); ++i) {
                 if (priority[free[i]]) y[i] = std::round(y[i]);
@@ -490,7 +499,7 @@ namespace geolio {
             for (auto [i,v] : row) residual += v*x[i];
             check(residual);
         }
-        if (integer_grid)
+        if (integer_transitions)
             for (index_t i=0; i<priority.size(); ++i) if (priority[i]) check(x[i]-std::round(x[i]));
         result.rms_error = (d*x-g).norm();
         result.min_determinant = std::numeric_limits<double>::infinity();

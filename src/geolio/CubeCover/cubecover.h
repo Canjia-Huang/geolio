@@ -48,10 +48,24 @@ namespace geolio
 
         /// Positive finite multiplier of target gradients. For unit frames, spacing is 1/scale.
         double scale = 1.0;
-        /// Enforce a constant coordinate on each selected boundary triangle when true.
-        bool align_boundary = true;
-        /// Round independent integer variables and refit the rest. False keeps the continuous solution.
-        bool integer_grid = true;
+        /**
+         * @brief Nested constraints in Fig. 2 of Brückler et al. (2022),
+         * Volume Parametrization Quantization for Hexahedral Meshing.
+         * All modes use the 24 orientation-preserving cube rotations.
+         */
+        enum class Mode {
+            Seamless,         ///< Real-valued translations (Definition 2).
+            GridAutomorphism, ///< Integer translations only (Equation 3).
+            IntegerGridMap    ///< Also snap boundaries and singularities (Equations 4–5).
+        };
+
+        /// Target constraints. Check Result::flipped_or_flat separately for local validity.
+        Mode mode = Mode::IntegerGridMap;
+
+        /// Also enforce constant boundary coordinates in the first two modes.
+        /// These coordinates may be fractional. IntegerGridMap always aligns the boundary.
+        bool align_boundary = false;
+
         /**
          * @brief Optional directed face rotations, indexed by `4 * cell + local_facet`.
          *
@@ -64,9 +78,11 @@ namespace geolio
         /**
          * @brief Optional boundary coordinate per directed facet, indexed like @ref matchings.
          *
-         * Use 0, 1 or 2 to hold U, V or W constant, or -1 to leave a triangle free.
+         * Use 0, 1 or 2 to hold U, V or W constant. In the two relaxed modes,
+         * -1 leaves a triangle free when @ref align_boundary is enabled.
+         * IntegerGridMap requires a coordinate on every boundary triangle.
          * If empty, select the frame axis closest to the face normal up to sign.
-         * Interior entries are ignored. Disable @ref align_boundary to skip all boundary constraints.
+         * Interior entries are ignored.
          */
         std::vector<int> boundary_axes;
 
@@ -96,8 +112,8 @@ namespace geolio
          *         or a checked constraint residual exceeds 1e-7.
          *
          * The continuous stage minimizes the volume-weighted squared gradient error.
-         * With @ref integer_grid enabled, the second stage rounds independent seam,
-         * boundary and singularity variables and refits the remaining coordinates.
+         * The selected @ref mode determines which independent variables are rounded
+         * before refitting the remaining coordinates. Seamless skips rounding.
          */
         Result solve(std::span<const double> frames);
 
