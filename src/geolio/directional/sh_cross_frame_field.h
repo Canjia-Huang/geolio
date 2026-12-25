@@ -6,8 +6,6 @@
 #define GEOLIO_SH_CROSS_FRAME_FIELD_H
 #include <geogram/mesh/mesh.h>
 
-#include <vector>
-
 namespace geolio
 {
     /// @brief Boundary-aligned smooth 3D cross frames (Huang et al., 2011).
@@ -18,25 +16,20 @@ namespace geolio
 
         /**
          * @brief Solves on face barycenters and projects the mean at each cell center.
-         * @param[out] coefficients Preallocated buffer of exactly 9 * mesh.cells.nb() doubles.
+         * @param[out] coefficients Caller-owned contiguous buffer of at least 9 * mesh.cells.nb() doubles.
          *         Coefficients are written in cell order, m = -4,...,4.
          *         Each block has norm sqrt(12) and contains real SH coefficients,
-         *         not a rotation matrix. Empty inputs yield empty output.
-         * @pre Initialize Geogram first. Cell adjacency and surface facets are optional.
+         *         not a rotation matrix. For an empty mesh, nullptr is allowed.
+         * @pre Initialize Geogram first. Supply consistently oriented tetrahedra with
+         *      current cell adjacency (mesh.cells.connect()). Surface facets are optional.
+         * @details Pass vector.data() or a bound nine-component cell attribute via data().
+         *          The caller guarantees capacity. The pointer is never retained.
          * @warning The Geogram L-BFGS backend uses global callbacks. Serialize solves.
-         * @throws std::invalid_argument On invalid mesh geometry or settings.
+         * @throws std::invalid_argument On a null output for a nonempty mesh, invalid geometry or settings.
          * @throws std::runtime_error On a failed linear solve or nonfinite iterate.
          * @throws std::length_error If the problem exceeds the optimizer index range.
          */
-        void compute(std::vector<double>& coefficients) const;
-
-        /**
-         * @brief Writes the same field directly into a caller-owned cell attribute.
-         * @param[out] coefficients Bound nine-component double attribute, one tuple per cell.
-         * @throws std::invalid_argument On an invalid attribute binding or dimension.
-         * @see compute(std::vector<double>&)
-         */
-        void compute(GEO::Attribute<double>& coefficients) const;
+        void compute(double* coefficients) const;
 
         /// Positive alignment weight for the relaxed linear initialization.
         double initial_weight = 0.01;
@@ -49,10 +42,6 @@ namespace geolio
 
     protected:
         const GEO::Mesh& mesh_;
-
-    private:
-        /// @brief Writes nine consecutive coefficients per cell into validated storage.
-        void compute_impl(double* coefficients) const;
     };
 }
 
