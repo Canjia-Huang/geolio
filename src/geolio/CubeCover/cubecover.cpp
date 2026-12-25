@@ -12,6 +12,7 @@
 #endif
 #include <algorithm>
 #include <array>
+#include <cassert>
 #include <limits>
 #include <map>
 #include <queue>
@@ -47,7 +48,7 @@ namespace geolio {
         }
 
         /**
-         * @brief Checks an input invariant.
+         * @brief Validates caller-provided data in both debug and release builds.
          * @param[in] ok Condition that must hold.
          * @param[in] message Diagnostic for the caller.
          * @param[in] location Call site of the failed check.
@@ -63,10 +64,10 @@ namespace geolio {
          * @brief Converts a cube symmetry to an Eigen matrix.
          * @param[in] id Index in the 24-element rotation table.
          * @return The corresponding orientation-preserving signed permutation.
-         * @throws std::invalid_argument If @p id is outside [0, 23].
+         * @pre @p id is a valid index into the cube rotation table.
          */
         [[nodiscard]] Eigen::Matrix3d rotation(const GEO::index_t id) {
-            require(id < OCTAHEDRAL_ROTATIONS_3D.size(), "Invalid CubeCover matching");
+            assert(id < OCTAHEDRAL_ROTATIONS_3D.size());
             Eigen::Matrix3d r;
             for (GEO::index_t i=0; i<3; ++i)
                 for (GEO::index_t j=0; j<3; ++j)
@@ -152,6 +153,7 @@ namespace geolio {
             std::vector<std::map<GEO::index_t, double>> basis(n);
             std::vector<bool> used(n);
             std::vector<GEO::index_t> order;
+
             for (std::map<GEO::index_t, double> row : equations) {
                 while (!row.empty()) {
                     const auto it = std::find_if(row.cbegin(), row.cend(),
@@ -162,6 +164,7 @@ namespace geolio {
                     for (const auto& [j,w] : basis[i]) add(row,j,v*w);
                 }
                 if (row.empty()) continue;
+
                 // Keep snapped coordinates free in preference to gaps and ordinary UVW.
                 const auto pivot = std::min_element(row.cbegin(), row.cend(), [&priority](const auto& a, const auto& b) {
                     if (priority[a.first] != priority[b.first])
@@ -175,16 +178,19 @@ namespace geolio {
                 basis[i] = std::move(row);
                 order.push_back(i);
             }
+
             for (GEO::index_t i=0; i<n; ++i) if (!used[i]) {
                 basis[i][static_cast<GEO::index_t>(free.size())] = 1;
                 free.push_back(i);
             }
+
             for (auto it=order.crbegin(); it!=order.crend(); ++it) {
                 std::map<GEO::index_t, double> out;
                 for (const auto& [i,v] : basis[*it])
                     for (const auto& [j,w] : basis[i]) add(out,j,v*w);
                 basis[*it] = std::move(out);
             }
+
             std::vector<Eigen::Triplet<double>> entries;
             for (GEO::index_t i=0; i<n; ++i)
                 for (const auto& [j,v] : basis[i]) entries.emplace_back(i,j,v);
@@ -204,9 +210,11 @@ namespace geolio {
             const Eigen::SparseMatrix<double>& normal, const Eigen::VectorXd& rhs
         ) {
             if (!normal.cols()) return Eigen::VectorXd(0);
+
             Eigen::SimplicialLDLT<Eigen::SparseMatrix<double>> solver(normal);
             if (solver.info()!=Eigen::Success || solver.vectorD().minCoeff()<=0)
                 fail(std::runtime_error("Singular CubeCover system"));
+
             const Eigen::VectorXd x = solver.solve(rhs);
             if (solver.info()!=Eigen::Success || !x.allFinite())
                 fail(std::runtime_error("CubeCover solve failed"));
@@ -234,12 +242,14 @@ namespace geolio {
                     fail(std::runtime_error("CubeCover value exceeds CoMISo rounding range"));
                 columns.push_back(static_cast<int>(i));
             }
+
             COMISO::MISolver::CSCMatrix matrix(normal.rows(),normal.cols());
             matrix.jc.assign(normal.outerIndexPtr(),normal.outerIndexPtr()+normal.cols()+1);
             matrix.ir.assign(normal.innerIndexPtr(),normal.innerIndexPtr()+normal.nonZeros());
             matrix.pr.assign(normal.valuePtr(),normal.valuePtr()+normal.nonZeros());
             std::vector<double> values(solution.data(),solution.data()+solution.size());
             std::vector<double> right_hand_side(rhs.data(),rhs.data()+rhs.size());
+
             COMISO::MISolver solver;
             solver.set_noise(0);
             solver.set_stats(false);
@@ -277,6 +287,7 @@ namespace geolio {
             constexpr GEO::index_t max_iterations = 30;
             constexpr double relative_tolerance = 1e-11;
             constexpr double chart_tolerance = 1e-9;
+
             Eigen::Vector3d lo = hex[0], hi = hex[0];
             for (const Eigen::Vector3d& v : hex) {
                 lo = lo.cwiseMin(v);
@@ -284,6 +295,7 @@ namespace geolio {
             }
             const double tol = relative_tolerance*(hi-lo).norm();
             if ((p.array()<lo.array()-tol).any() || (p.array()>hi.array()+tol).any()) return false;
+
             Eigen::Vector3d u = Eigen::Vector3d::Constant(0.5);
             for (GEO::index_t iter=0; iter<max_iterations; ++iter) {
                 Eigen::Vector3d residual = Eigen::Vector3d::Zero();
@@ -295,6 +307,7 @@ namespace geolio {
                     for (GEO::index_t j=0; j<3; ++j)
                         jac.col(j) += signs[j]*w[(j+1)%3]*w[(j+2)%3]*(hex[i]-p);
                 }
+
                 if (!(jac.determinant()>min_relative_determinant*std::pow(jac.norm(),3))) return false;
                 frame = jac.inverse();
                 if (residual.norm()<=tol)
@@ -323,6 +336,7 @@ namespace geolio {
                 for (GEO::index_t j=0; j<8; ++j)
                     if (meta.cells.vertex(a,i)==meta.cells.vertex(b,j))
                         common.emplace_back(unit_corner(i),unit_corner(j));
+
             GEO::index_t id = GEO::NO_INDEX;
             double best = std::numeric_limits<double>::infinity();
             for (GEO::index_t i=0; i<OCTAHEDRAL_ROTATIONS_3D.size(); ++i) {
@@ -362,12 +376,14 @@ namespace geolio {
                 const auto parameter = [&](const GEO::index_t j) {
                     return Eigen::Map<const Eigen::Vector3d>(uvw.data()+3*mesh.cells.corner(t,j));
                 };
+
                 const Eigen::Vector3d origin = position(0);
                 const Eigen::Vector3d base = parameter(0);
                 for (GEO::index_t i=0; i<3; ++i) {
                     physical.col(i) = position(i+1)-origin;
                     parametric.col(i) = parameter(i+1)-base;
                 }
+
                 signed_volume6 = physical.determinant();
                 if (!std::isfinite(signed_volume6) || signed_volume6==0 || !parametric.allFinite())
                     fail(std::invalid_argument("Degenerate physical cell or nonfinite coordinates"));
@@ -395,6 +411,7 @@ namespace geolio {
             validate_domain(mesh,uvw);
             if (frames.size()!=std::size_t(9)*mesh.cells.nb() || !std::isfinite(scale) || scale<=0)
                 fail(std::invalid_argument("Invalid frame count or scale"));
+
             GradientFit fit;
             for (const GEO::index_t t : mesh.cells) {
                 const CellMap cell(mesh,uvw,t);
@@ -405,6 +422,7 @@ namespace geolio {
                 fit.energy += volume*(jacobian-scale*target).squaredNorm();
                 fit.volume += volume;
             }
+
             if (!std::isfinite(fit.energy) || !std::isfinite(fit.volume) || fit.volume==0)
                 fail(std::overflow_error("Nonfinite energy or invalid total volume"));
             return fit;
@@ -422,6 +440,8 @@ namespace geolio {
     }
 
     void CubeCover::solve(const std::span<const double> frames) const {
+        require(mesh_.cells.nb() <= max_tets, "CubeCover system exceeds the sparse index range");
+        require(frames.size()==9*mesh_.cells.nb(), "Invalid frame count or scale");
         solve_impl(frames, nullptr, {});
     }
 
@@ -432,29 +452,39 @@ namespace geolio {
         ) const {
         const auto& cells = mesh_.cells;
         const GEO::index_t n = cells.nb();
+
         require(mode == Mode::Seamless || mode == Mode::GridAutomorphism ||
                 mode == Mode::IntegerGridMap, "Invalid CubeCover mode");
         const bool snap_grid = mode == Mode::IntegerGridMap;
         const bool integer_transitions = mode != Mode::Seamless;
-        require(n <= max_tets, "CubeCover system exceeds the sparse index range");
+
+        assert(n <= max_tets);
+        assert(frames.size()==9*n);
+        assert(meta ? owner.size()==n : owner.empty());
         validate_domain(mesh_,mesh_cc_uvw_);
-        require(frames.size()==9*cells.nb() && std::isfinite(scale) && scale>0,
-                "Invalid frame count or scale");
+        require(std::isfinite(scale) && scale>0, "Invalid frame count or scale");
+
         const auto [matchings, boundary_axes] = facet_constraints();
         const auto valid = [this](const auto* const attr) {
             return !attr || (attr->is_bound() && attr->dimension()==1 &&
                              attr->size()==mesh_.cell_facets.nb());
         };
         require(valid(matchings) && valid(boundary_axes), "Expected scalar cell-facet constraints");
+
         const auto point = [this](const GEO::index_t v) {
             const auto p = mesh_.vertices.point(v);
             return Eigen::Vector3d(p[0],p[1],p[2]);
         };
+
         const auto dof = [&cells](const GEO::index_t t, const GEO::index_t v, const GEO::index_t k) {
-            for (GEO::index_t i=0; i<4; ++i)
-                if (cells.vertex(t,i)==v) return 12*t+3*i+k;
-            fail(std::logic_error("Invalid face incidence"));
+            assert(t < cells.nb() && k < 3);
+            // The vertex comes from a face or edge of this tetrahedron.
+            GEO::index_t i = 0;
+            while (i<3 && cells.vertex(t,i)!=v) ++i;
+            assert(cells.vertex(t,i)==v);
+            return 12*t+3*i+k;
         };
+
         std::vector<Tet> tets(n);
         std::map<std::array<GEO::index_t, 3>,Face> faces;
         std::map<std::array<GEO::index_t, 2>,std::vector<GEO::index_t>> stars;
@@ -463,6 +493,7 @@ namespace geolio {
             auto& tet = tets[t];
             tet.frame = Eigen::Map<const Eigen::Matrix3d>(frames.data()+9*t).transpose();
             require(tet.frame.allFinite() && tet.frame.determinant()>0,"Invalid frame");
+
             Eigen::Matrix3d e;
             for (GEO::index_t i=0; i<3; ++i)
                 e.col(i) = point(cells.vertex(t,i+1))-point(cells.vertex(t,0));
@@ -473,6 +504,7 @@ namespace geolio {
             volume += tet.volume;
             tet.grad.rightCols<3>() = e.inverse().transpose();
             tet.grad.col(0) = -tet.grad.rightCols<3>().rowwise().sum();
+
             for (GEO::index_t i=0; i<4; ++i) {
                 std::array<GEO::index_t, 3> tri;
                 for (GEO::index_t j=0; j<3; ++j) tri[j] = cells.facet_vertex(t,i,j);
@@ -480,6 +512,7 @@ namespace geolio {
                 auto& f = faces[tri];
                 require(f.b==GEO::NO_FACET,"Non-manifold face");
                 (f.a==GEO::NO_FACET ? f.a : f.b) = cells.facet(t,i);
+
                 for (GEO::index_t j=0; j<i; ++j) {
                     std::array<GEO::index_t, 2> edge{cells.vertex(t,i),cells.vertex(t,j)};
                     std::sort(edge.begin(),edge.end());
@@ -493,13 +526,18 @@ namespace geolio {
         // 0: continuous, 1: transition translation, 2: grid-aligned coordinate.
         // Retain gap variables during elimination even in the continuous solve.
         std::vector<GEO::index_t> priority(12*n,0);
+
         for (auto& [tri,f] : faces) {
             const GEO::index_t a = f.a/4;
             if (f.b!=GEO::NO_FACET) {
                 const GEO::index_t b = f.b/4;
                 if (matchings) {
-                    f.r = rotation((*matchings)[f.a]);
-                    require(f.r.transpose()==rotation((*matchings)[f.b]),"Inconsistent inverse matching");
+                    const GEO::index_t forward = (*matchings)[f.a];
+                    const GEO::index_t backward = (*matchings)[f.b];
+                    require(forward < OCTAHEDRAL_ROTATIONS_3D.size() && backward < OCTAHEDRAL_ROTATIONS_3D.size(),
+                            "Invalid CubeCover matching");
+                    f.r = rotation(forward);
+                    require(f.r.transpose()==rotation(backward),"Inconsistent inverse matching");
                 } else if (meta) {
                     // Tets in one hex already use the same coordinate system.
                     if (owner[a]!=owner[b])
@@ -521,6 +559,7 @@ namespace geolio {
                     require(axis >= 0 && axis < 3,"Invalid boundary axis");
                     k = static_cast<GEO::index_t>(axis);
                 }
+
                 const GEO::index_t base = dof(a,tri[0],k);
                 if (snap_grid) priority[base] = 2;
                 for (GEO::index_t j=1; j<3; ++j) {
@@ -542,6 +581,7 @@ namespace geolio {
                 }
                 return true;
             };
+
             std::map<GEO::index_t,Eigen::Matrix3d> transport;
             std::queue<GEO::index_t> queue;
             queue.push(star.front());
@@ -558,11 +598,13 @@ namespace geolio {
                     else if (next!=transport[u]) loop = transport[u].transpose()*next;
                 }
             }
+
             require(transport.size()==star.size(),"Disconnected edge link");
             if (loop==Eigen::Matrix3d::Identity()) continue;
             GEO::index_t axis = 0;
             while (axis<3 && loop(axis,axis)!=1) ++axis;
             require(axis<3,"Singular edge has no fixed coordinate axis");
+
             // Holonomy fixes the edge direction in every mode. Integer gaps
             // alone may leave its two transverse coordinates half-integral.
             if (!snap_grid) continue;
@@ -581,6 +623,7 @@ namespace geolio {
             seen[root] = true;
             chart[root] = Eigen::Matrix3d::Identity();
             GEO::index_t anchor[3] = {12*root,12*root+1,12*root+2};
+
             while (!queue.empty()) {
                 const GEO::index_t t = queue.front();
                 queue.pop();
@@ -589,6 +632,7 @@ namespace geolio {
                     chart[t].row(i%3).cwiseAbs().maxCoeff(&axis);
                     if (priority[12*t+i]>priority[anchor[axis]]) anchor[axis] = 12*t+i;
                 }
+
                 for (auto* const f : adj[t]) {
                     const GEO::index_t u = f->other(t);
                     if (seen[u]) continue;
@@ -599,6 +643,7 @@ namespace geolio {
             }
             for (const GEO::index_t id : anchor) constraints.push_back({{id,1}});
         }
+
         // Keep non-tree periods explicit, including cycles around handles.
         for (const auto& [tri,f] : faces) if (f.b!=GEO::NO_FACET) {
             for (GEO::index_t k=0; k<3; ++k) {
@@ -616,6 +661,7 @@ namespace geolio {
 
         std::vector<GEO::index_t> free;
         const Eigen::SparseMatrix<double> p = reduction(constraints,priority,free);
+
         std::vector<Eigen::Triplet<double>> entries;
         Eigen::VectorXd g(9*n);
         for (GEO::index_t t=0; t<n; ++t) {
@@ -628,17 +674,20 @@ namespace geolio {
             }
         }
         if (!g.allFinite()) fail(std::runtime_error("Nonfinite CubeCover target"));
+
         Eigen::SparseMatrix<double> d(9*n,priority.size());
         d.setFromTriplets(entries.begin(),entries.end());
         const Eigen::SparseMatrix<double> reduced = d*p;
         const Eigen::SparseMatrix<double> normal = reduced.transpose()*reduced;
         const Eigen::VectorXd rhs = reduced.transpose()*g;
         Eigen::VectorXd y = solve_normal_equations(normal,rhs);
+
         std::vector<GEO::index_t> integers;
         if (integer_transitions) {
             for (GEO::index_t i=0; i<free.size(); ++i)
                 if (priority[free[i]]) integers.push_back(i);
         }
+
         if (!integers.empty()) {
             switch (integer_solver) {
 #if defined(GEOLIO_ENABLE_COMISO) && GEOLIO_ENABLE_COMISO
@@ -649,6 +698,7 @@ namespace geolio {
             case IntegerSolver::EigenDirectRounding: {
                 for (const GEO::index_t i : integers) y[i] = std::round(y[i]);
                 if (integers.size()==free.size()) break;
+
                 std::vector<GEO::index_t> continuous;
                 for (GEO::index_t i=0; i<free.size(); ++i)
                     if (!priority[free[i]]) continuous.push_back(i);
@@ -657,6 +707,7 @@ namespace geolio {
                     sub.col(j) = reduced.col(continuous[j]);
                     y[continuous[j]] = 0;
                 }
+
                 const Eigen::VectorXd z = solve_normal_equations(sub.transpose()*sub,sub.transpose()*(g-reduced*y));
                 for (GEO::index_t j=0; j<continuous.size(); ++j) y[continuous[j]] = z[j];
                 break;
@@ -665,8 +716,10 @@ namespace geolio {
                 fail(std::invalid_argument("Invalid CubeCover integer solver"));
             }
         }
+
         const Eigen::VectorXd x = p*y;
         if (!x.allFinite()) fail(std::runtime_error("Nonfinite CubeCover solution"));
+
         const auto check = [](const double v) {
             if (!std::isfinite(v) || std::abs(v)>constraint_tolerance)
                 fail(std::runtime_error("CubeCover constraints violated after elimination or rounding"));
@@ -678,6 +731,7 @@ namespace geolio {
         }
         if (integer_transitions)
             for (GEO::index_t i=0; i<priority.size(); ++i) if (priority[i]) check(x[i]-std::round(x[i]));
+
         for (GEO::index_t i=0; i<12*n; ++i) mesh_cc_uvw_[i] = x[i];
     }
 
@@ -691,9 +745,11 @@ namespace geolio {
                 hexes[h][j] = Eigen::Vector3d(v[0],v[1],v[2]);
             }
         }
+
         const auto& cells = mesh_.cells;
         require(cells.are_simplices() && mesh_.vertices.dimension()==3,"Expected tetrahedra");
         require(cells.nb() <= max_tets, "CubeCover system exceeds the sparse index range");
+
         std::vector<GEO::index_t> owner(cells.nb(),GEO::NO_CELL);
         std::vector<double> frames(static_cast<std::size_t>(9)*cells.nb());
         for (GEO::index_t t=0; t<cells.nb(); ++t) {
@@ -702,6 +758,7 @@ namespace geolio {
                 const auto v = mesh_.vertices.point(cells.vertex(t,j));
                 center += 0.25*Eigen::Vector3d(v[0],v[1],v[2]);
             }
+
             Eigen::Matrix3d frame;
             for (GEO::index_t h=0; h<hexes.size(); ++h) if (sample(hexes[h],center,frame)) {
                 owner[t] = h;
@@ -710,6 +767,7 @@ namespace geolio {
             }
             require(owner[t]!=GEO::NO_CELL,"No valid enclosing meta-hex at tetrahedron barycenter");
         }
+
         solve_impl(frames, &meta_mesh, owner);
     }
 
