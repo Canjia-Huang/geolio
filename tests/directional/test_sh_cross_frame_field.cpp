@@ -11,7 +11,6 @@
 
 namespace geolio::test
 {
-
     TEST(SHFrameField, BasisSymmetryAndDerivative) {
         Eigen::Matrix<double, 9, 1> reference = Eigen::Matrix<double, 9, 1>::Zero();
         reference[4] = std::sqrt(7.);
@@ -30,7 +29,7 @@ namespace geolio::test
                 if (M.determinant() > 0)
                     EXPECT_LT((sh4::frame(M) - q).norm(), 1e-13);
             }
-        } while (std::next_permutation(perm.begin(), perm.end()));
+        } while (std::ranges::next_permutation(perm).found);
 
         const auto J = sh4::rotation_jacobian(q);
         for (GEO::index_t j = 0; j < 3; ++j) {
@@ -109,7 +108,7 @@ namespace geolio::test
                     sum += error * error;
                 }
                 ++cell;
-            } while (std::next_permutation(axes.begin(), axes.end()));
+            } while (std::ranges::next_permutation(axes).found);
             return sum;
         };
         EXPECT_LT(residual(result), residual(initial));

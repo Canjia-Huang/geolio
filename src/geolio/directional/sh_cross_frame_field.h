@@ -16,15 +16,6 @@ namespace geolio
         /// @param[in] mesh Borrowed tetrahedral mesh. It must outlive this object.
         explicit SphericalHarmonicsCrossFrameField(const GEO::Mesh& mesh) : mesh_(mesh) {}
 
-        /// Positive alignment weight for the relaxed linear initialization.
-        double initial_weight = 0.01;
-
-        /// Nonnegative alignment weight for nonlinear smoothing (Eq. 14).
-        double alignment_weight = 1000.;
-
-        /// Maximum HLBFGS steps. Zero returns the projected initialization.
-        GEO::index_t max_iterations = 1000;
-
         /**
          * @brief Solves on face barycenters and projects the mean at each cell center.
          * @param[out] coefficients Preallocated buffer of exactly 9 * mesh.cells.nb() doubles.
@@ -46,6 +37,15 @@ namespace geolio
          * @see compute(std::vector<double>&)
          */
         void compute(GEO::Attribute<double>& coefficients) const;
+
+        /// Positive alignment weight for the relaxed linear initialization.
+        double initial_weight = 0.01;
+
+        /// Nonnegative alignment weight for nonlinear smoothing (Eq. 14).
+        double alignment_weight = 1000.;
+
+        /// Maximum HLBFGS steps. Zero returns the projected initialization.
+        GEO::index_t max_iterations = 1000;
 
     protected:
         const GEO::Mesh& mesh_;
