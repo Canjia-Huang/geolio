@@ -22,7 +22,8 @@ namespace geolio
      * Solves read the instance settings and write to the caller-owned UVW attribute.
      * Calls sharing the same output must be serialized.
      * If validation or the numerical solve fails, the previous output is preserved.
-     * @warning Check Result::flipped_or_flat before using the map for mesh extraction.
+     * @warning The solve does not check for flips or collapse. Before extracting a mesh,
+     *          check the output with is_locally_injective().
      */
     class CubeCover {
     public:
@@ -55,26 +56,11 @@ namespace geolio
         CubeCover(CubeCover&&) = delete;
         CubeCover& operator=(CubeCover&&) = delete;
 
-        /// @brief Diagnostics for the final map, including any rounding and refitting.
-        struct Result {
-            /// Number of interior edges with nonidentity rotation around their link.
-            GEO::index_t singular_edges = 0;
-            /// Number of tetrahedra with nonpositive UVW Jacobian determinant.
-            GEO::index_t flipped_or_flat = 0;
-            /// Minimum signed determinant of the physical-to-UVW Jacobian over all cells.
-            double min_determinant = 0;
-            /// Volume-weighted RMS Frobenius norm of the gradient error against the scaled frames.
-            double rms_error = 0;
-            /// Largest absolute equality residual, including distance to integers when enabled.
-            double max_constraint_error = 0;
-        };
-
         /**
          * @brief Fits the UVW gradients to a prescribed frame field.
          * @param[in] frames Exactly nine doubles per tetrahedron in cell order. Each block
          *                   contains the XYZ components of the U, V and W gradients as
          *                   consecutive rows of a finite matrix with positive determinant.
-         * @return Diagnostics for the map written to the bound cell-corner attribute.
          * @throws std::invalid_argument If the mesh, field, output binding, settings or
          *         matching topology fail validation.
          * @throws std::runtime_error If the reduced solve fails, a result is nonfinite
@@ -84,22 +70,20 @@ namespace geolio
          * The selected @ref mode determines which independent variables are rounded
          * before refitting the remaining coordinates. Seamless skips rounding.
          */
-        [[nodiscard]] Result solve(std::span<const double> frames) const;
+        void solve(std::span<const double> frames) const;
 
         /**
          * @brief Fits a frame field stored as a Geogram cell attribute.
          * @param[in] frames Bound nine-component attribute with one row-major frame per cell.
-         * @return Diagnostics for the resulting UVW map.
          * @throws std::invalid_argument If the attribute or parameterization inputs are invalid.
          * @throws std::runtime_error If the solve or residual checks fail.
          * @see solve(std::span<const double>)
          */
-        [[nodiscard]] Result solve(const GEO::Attribute<double>& frames) const;
+        void solve(const GEO::Attribute<double>& frames) const;
 
         /**
          * @brief Derives frames from a coarse hexahedral mesh and fits the UVW map.
          * @param[in] meta Nonempty 3D hexahedral mesh covering every tetrahedron barycenter.
-         * @return Diagnostics for the resulting UVW map.
          * @throws std::invalid_argument If the inputs are invalid, a barycenter cannot be
          *         mapped to a valid hex chart or the chart rotations are incompatible.
          * @throws std::runtime_error If the solve or residual checks fail.
@@ -108,7 +92,67 @@ namespace geolio
          * hex map. Derived classes may prescribe rotations. Inferred rotations are
          * local to this call and do not change the instance settings.
          */
-        [[nodiscard]] Result solve_meta_mesh(const GEO::Mesh& meta) const;
+        void solve_meta_mesh(const GEO::Mesh& meta) const;
+
+        /**
+         * @name On-demand quality checks
+         * Read the current UVW attribute without solving or caching results.
+         * Energy and RMS use the current @ref scale and the supplied target field.
+         * @{
+         */
+        /**
+         * @brief Tests element-wise orientation and nondegeneracy of a UVW map.
+         * @return True if every physical-to-UVW Jacobian has positive determinant.
+         * @note Stops at the first nonpositive determinant. This does not check
+         *       transitions, vertex links or global self-intersections.
+         * @throws std::invalid_argument For malformed data or a degenerate domain cell.
+         * @throws std::overflow_error If the computed metric is not finite.
+         */
+        [[nodiscard]] bool is_locally_injective() const;
+
+        /**
+         * @brief Computes the smallest signed Jacobian determinant of a UVW map.
+         * @return Minimum ratio of signed UVW to physical tetrahedron volume.
+         * @throws std::invalid_argument For malformed data or a degenerate domain cell.
+         * @throws std::overflow_error If the computed metric is not finite.
+         */
+        [[nodiscard]] double min_jacobian_determinant() const;
+
+        /**
+         * @brief Counts orientation reversals in a tetrahedral UVW map.
+         * @param[in] include_flat Also count zero determinants when true.
+         * @return Number of negative determinants, optionally including collapsed cells.
+         * @throws std::invalid_argument For malformed data or a degenerate domain cell.
+         * @throws std::overflow_error If the computed metric is not finite.
+         */
+        [[nodiscard]] GEO::index_t count_flipped_tets(bool include_flat = false) const;
+
+        /**
+         * @brief Integrates squared gradient error over the physical domain.
+         * @param[in] frames Nine doubles per cell, with target U, V and W gradients as rows.
+         * @return Sum of cell volumes times the squared Frobenius norm of J - scale*F.
+         * @throws std::invalid_argument For malformed data or a degenerate domain cell.
+         * @throws std::overflow_error If the computed metric is not finite.
+         */
+        [[nodiscard]] double parametrization_energy(std::span<const double> frames) const;
+
+        /// @overload
+        /// @param[in] frames Nine-component cell attribute as accepted by solve().
+        [[nodiscard]] double parametrization_energy(const GEO::Attribute<double>& frames) const;
+
+        /**
+         * @brief Computes volume-weighted RMS gradient error.
+         * @param[in] frames Nine doubles per cell as in parametrization_energy().
+         * @return The value sqrt(energy / total physical volume).
+         * @throws std::invalid_argument For malformed data or a degenerate domain cell.
+         * @throws std::overflow_error If the computed metric is not finite.
+         */
+        [[nodiscard]] double parametrization_rms_error(std::span<const double> frames) const;
+
+        /// @overload
+        /// @param[in] frames Nine-component cell attribute as accepted by solve().
+        [[nodiscard]] double parametrization_rms_error(const GEO::Attribute<double>& frames) const;
+        /// @}
 
         /// Positive finite multiplier of target gradients. For unit frames, spacing is 1/scale.
         double scale = 1.0;
@@ -123,7 +167,7 @@ namespace geolio
             IntegerGridMap    ///< Also snap boundaries and singularities (Equations 4–5).
         };
 
-        /// Target constraints. Check Result::flipped_or_flat separately for local validity.
+        /// Target constraints, independent of element-wise validity.
         Mode mode = Mode::IntegerGridMap;
 
         /// Also enforce constant boundary coordinates in the first two modes.
@@ -150,14 +194,16 @@ namespace geolio
         const GEO::Mesh& mesh_;
 
     private:
+        /// Checks the cell attribute layout and borrows its contiguous frame data.
+        [[nodiscard]] std::span<const double> frame_data(const GEO::Attribute<double>& frames) const;
+
         /**
          * @brief Assembles the common constrained gradient fit.
          * @param[in] frames Row-major gradient triples in tetrahedron order.
          * @param[in] meta Optional guide mesh for matching neighboring charts.
          * @param[in] owner Containing hex per tet when a guide mesh is present.
-         * @return Diagnostics after validating the corner coordinates.
          */
-        [[nodiscard]] Result solve_impl(
+        void solve_impl(
             std::span<const double> frames,
             const GEO::Mesh* meta,
             std::span<const GEO::index_t> owner
