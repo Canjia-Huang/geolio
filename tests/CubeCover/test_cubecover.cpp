@@ -118,6 +118,40 @@ TEST_F(CubeCoverTest, AffineFrameOnSkewTet) {
     }
 }
 
+TEST_F(CubeCoverTest, IntegerSolverSelection) {
+    cube();
+    solver->scale = 1.7;
+#if defined(GEOLIO_ENABLE_COMISO) && GEOLIO_ENABLE_COMISO
+    EXPECT_EQ(solver->integer_solver,CubeCover::IntegerSolver::CoMISo);
+    run();
+    EXPECT_LT(length(uv(0,7)-uv(0,0)-vec3(2,2,2)),1e-10);
+#else
+    EXPECT_EQ(solver->integer_solver,CubeCover::IntegerSolver::EigenDirectRounding);
+#endif
+    solver->integer_solver = CubeCover::IntegerSolver::EigenDirectRounding;
+    run();
+    EXPECT_LT(length(uv(0,7)-uv(0,0)-vec3(2,2,2)),1e-10);
+    solver->integer_solver = static_cast<CubeCover::IntegerSolver>(99);
+    out[0] = 123;
+    EXPECT_THROW(run(),std::invalid_argument);
+    EXPECT_EQ(out[0],123);
+}
+
+#if defined(GEOLIO_ENABLE_COMISO) && GEOLIO_ENABLE_COMISO
+TEST_F(CubeCoverTest, CoMISoRangeCheckOnlyForIntegerVariables) {
+    cube();
+    solver->scale = 2.0*std::numeric_limits<int>::max();
+    out[0] = 123;
+    EXPECT_THROW(run(),std::runtime_error);
+    EXPECT_EQ(out[0],123);
+    solver->mode = Mode::Seamless;
+    EXPECT_NO_THROW(run());
+    solver->mode = Mode::IntegerGridMap;
+    solver->integer_solver = CubeCover::IntegerSolver::EigenDirectRounding;
+    EXPECT_NO_THROW(run());
+}
+#endif
+
 TEST_F(CubeCoverTest, ContinuousThenSnap) {
     cube();
     solver->scale = 1.7;

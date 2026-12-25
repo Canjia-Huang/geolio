@@ -6,6 +6,9 @@
 #include <geolio/common/octahedral_rotations.h>
 #include <Eigen/Dense>
 #include <Eigen/Sparse>
+#if defined(GEOLIO_ENABLE_COMISO) && GEOLIO_ENABLE_COMISO
+#include <CoMISo/Solver/MISolver.hh>
+#endif
 #include <algorithm>
 #include <array>
 #include <limits>
@@ -172,23 +175,61 @@ namespace geolio {
         }
 
         /**
-         * @brief Solves the reduced least-squares problem by sparse LDLT.
-         * @param[in] d Weighted gradient operator restricted to the remaining variables.
-         * @param[in] target Weighted target after subtracting fixed contributions.
-         * @return Minimizer of the squared Euclidean norm of d*x - target.
+         * @brief Solves the continuous normal equations by sparse LDLT.
+         * @param[in] normal Symmetric positive definite matrix.
+         * @param[in] rhs Right-hand side of the normal equations.
+         * @return Continuous minimizer.
          * @throws std::runtime_error If factorization fails or the solution is nonfinite.
          */
-        [[nodiscard]] Eigen::VectorXd fit(const Eigen::SparseMatrix<double>& d, const Eigen::VectorXd& target) {
-            if (!d.cols()) return Eigen::VectorXd(0);
-            Eigen::SimplicialLDLT<Eigen::SparseMatrix<double>> solver;
-            solver.compute(d.transpose()*d);
+        [[nodiscard]] Eigen::VectorXd solve_normal_equations(
+            const Eigen::SparseMatrix<double>& normal, const Eigen::VectorXd& rhs
+        ) {
+            if (!normal.cols()) return Eigen::VectorXd(0);
+            Eigen::SimplicialLDLT<Eigen::SparseMatrix<double>> solver(normal);
             if (solver.info()!=Eigen::Success || solver.vectorD().minCoeff()<=0)
                 throw std::runtime_error("Singular CubeCover system");
-            const Eigen::VectorXd x = solver.solve(d.transpose()*target);
+            const Eigen::VectorXd x = solver.solve(rhs);
             if (solver.info()!=Eigen::Success || !x.allFinite())
                 throw std::runtime_error("CubeCover solve failed");
             return x;
         }
+
+#if defined(GEOLIO_ENABLE_COMISO) && GEOLIO_ENABLE_COMISO
+        /**
+         * @brief Applies CoMISo multiple rounding to the reduced normal equations.
+         * @param[in] normal Compressed column-major matrix of the reduced system.
+         * @param[in] rhs Right-hand side of the reduced system.
+         * @param[in] integers Independent columns requiring integer values.
+         * @param[in,out] solution Continuous minimizer on entry, mixed-integer fit on exit.
+         * @throws std::runtime_error If an initial value exceeds CoMISo's integer range.
+         */
+        void round_with_comiso(
+            const Eigen::SparseMatrix<double>& normal, const Eigen::VectorXd& rhs,
+            const std::vector<GEO::index_t>& integers, Eigen::VectorXd& solution
+        ) {
+            // MISolver rounds through signed int and modifies the CSC matrix and RHS.
+            std::vector<int> columns;
+            columns.reserve(integers.size());
+            for (const GEO::index_t i : integers) {
+                if (std::abs(solution[i]) > std::numeric_limits<int>::max())
+                    throw std::runtime_error("CubeCover value exceeds CoMISo rounding range");
+                columns.push_back(static_cast<int>(i));
+            }
+            COMISO::MISolver::CSCMatrix matrix(normal.rows(),normal.cols());
+            matrix.jc.assign(normal.outerIndexPtr(),normal.outerIndexPtr()+normal.cols()+1);
+            matrix.ir.assign(normal.innerIndexPtr(),normal.innerIndexPtr()+normal.nonZeros());
+            matrix.pr.assign(normal.valuePtr(),normal.valuePtr()+normal.nonZeros());
+            std::vector<double> values(solution.data(),solution.data()+solution.size());
+            std::vector<double> right_hand_side(rhs.data(),rhs.data()+rhs.size());
+            COMISO::MISolver solver;
+            solver.set_noise(0);
+            solver.set_stats(false);
+            solver.set_inital_full(false); // Reuse the checked Eigen minimizer.
+            solver.set_multiple_rounding(true);
+            solver.solve(matrix,values,right_hand_side,columns);
+            solution = Eigen::Map<const Eigen::VectorXd>(values.data(),solution.size());
+        }
+#endif
 
         // Section 3.2. Invert a trilinear hex at the tet barycenter. The rows of
         // J^{-1} are the gradients of the three unit-cube coordinates.
@@ -369,7 +410,7 @@ namespace geolio {
         const std::span<const double> frames,
         const GEO::Mesh* const meta,
         const std::span<const GEO::index_t> owner
-    ) const {
+        ) const {
         const auto& cells = mesh_.cells;
         const GEO::index_t n = cells.nb();
         require(mode == Mode::Seamless || mode == Mode::GridAutomorphism ||
@@ -571,21 +612,38 @@ namespace geolio {
         Eigen::SparseMatrix<double> d(9*n,priority.size());
         d.setFromTriplets(entries.begin(),entries.end());
         const Eigen::SparseMatrix<double> reduced = d*p;
-        Eigen::VectorXd y = fit(reduced,g);
+        const Eigen::SparseMatrix<double> normal = reduced.transpose()*reduced;
+        const Eigen::VectorXd rhs = reduced.transpose()*g;
+        Eigen::VectorXd y = solve_normal_equations(normal,rhs);
+        std::vector<GEO::index_t> integers;
         if (integer_transitions) {
-            std::vector<GEO::index_t> continuous;
-            for (GEO::index_t i=0; i<free.size(); ++i) {
-                if (priority[free[i]]) y[i] = std::round(y[i]);
-                else continuous.push_back(i);
-            }
-            if (continuous.size()!=free.size() && !continuous.empty()) {
+            for (GEO::index_t i=0; i<free.size(); ++i)
+                if (priority[free[i]]) integers.push_back(i);
+        }
+        if (!integers.empty()) {
+            switch (integer_solver) {
+#if defined(GEOLIO_ENABLE_COMISO) && GEOLIO_ENABLE_COMISO
+            case IntegerSolver::CoMISo:
+                round_with_comiso(normal,rhs,integers,y);
+                break;
+#endif
+            case IntegerSolver::EigenDirectRounding: {
+                for (const GEO::index_t i : integers) y[i] = std::round(y[i]);
+                if (integers.size()==free.size()) break;
+                std::vector<GEO::index_t> continuous;
+                for (GEO::index_t i=0; i<free.size(); ++i)
+                    if (!priority[free[i]]) continuous.push_back(i);
                 Eigen::SparseMatrix<double> sub(g.size(),continuous.size());
                 for (GEO::index_t j=0; j<continuous.size(); ++j) {
                     sub.col(j) = reduced.col(continuous[j]);
                     y[continuous[j]] = 0;
                 }
-                const Eigen::VectorXd z = fit(sub,g-reduced*y);
+                const Eigen::VectorXd z = solve_normal_equations(sub.transpose()*sub,sub.transpose()*(g-reduced*y));
                 for (GEO::index_t j=0; j<continuous.size(); ++j) y[continuous[j]] = z[j];
+                break;
+            }
+            default:
+                throw std::invalid_argument("Invalid CubeCover integer solver");
             }
         }
         const Eigen::VectorXd x = p*y;
@@ -635,7 +693,6 @@ namespace geolio {
         }
         solve_impl(frames, &meta_mesh, owner);
     }
-
 
     bool CubeCover::is_locally_injective() const {
         validate_domain(mesh_,mesh_cc_uvw_);

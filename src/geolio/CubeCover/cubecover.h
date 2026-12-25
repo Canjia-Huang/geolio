@@ -170,6 +170,21 @@ namespace geolio
         /// Target constraints, independent of element-wise validity.
         Mode mode = Mode::IntegerGridMap;
 
+        /// Mixed-integer strategy for independent variables after constraint elimination.
+        enum class IntegerSolver {
+            EigenDirectRounding, ///< Round simultaneously and refit the continuous variables.
+#if defined(GEOLIO_ENABLE_COMISO) && GEOLIO_ENABLE_COMISO
+            CoMISo, ///< Greedy multiple rounding with intermediate continuous updates.
+#endif
+        };
+
+        /// Ignored for Seamless and systems without independent integer variables.
+#if defined(GEOLIO_ENABLE_COMISO) && GEOLIO_ENABLE_COMISO
+        IntegerSolver integer_solver = IntegerSolver::CoMISo;
+#else
+        IntegerSolver integer_solver = IntegerSolver::EigenDirectRounding;
+#endif
+
         /// Also enforce constant boundary coordinates in the first two modes.
         /// These coordinates may be fractional. IntegerGridMap always aligns the boundary.
         bool align_boundary = false;
