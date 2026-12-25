@@ -1,3 +1,7 @@
+//
+// Created by huangcanjia <huangcanjia0214@gmail.com> on 2026/12/24.
+// Copyright (c) 2026 Graphics@XMU (https://graphics.xmu.edu.cn). All rights reserved.
+//
 #include <geolio/CubeCover/cubecover.h>
 #include <geolio/CubeCover/scof_cubecover.h>
 #include <geolio/common/octahedral_rotations.h>
