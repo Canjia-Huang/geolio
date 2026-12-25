@@ -191,7 +191,7 @@ namespace geolio
                 const auto precondition = [&](const Eigen::Matrix<double, 9, Eigen::Dynamic>& residual,
                                               Eigen::Matrix<double, 9, Eigen::Dynamic>& result) {
                     result = residual.array().rowwise() / diagonal.array();
-                    const Eigen::Matrix<double, 9, 1> correction =
+                    const sh4::Coefficients correction =
                         coarse.solve(residual.rowwise().sum()) / weight;
                     result.colwise() += correction;
                 };
@@ -308,10 +308,10 @@ namespace geolio
 
         for (const GEO::index_t c : mesh_.cells) {
             // All four CR functions equal 1/4 at the tetrahedron centroid.
-            Eigen::Matrix<double, 9, 1> mean = Eigen::Matrix<double, 9, 1>::Zero();
+            sh4::Coefficients mean = sh4::Coefficients::Zero();
             for (GEO::index_t i = 0; i < 4; ++i)
                 mean += 0.25 * solver.q.col(solver.face_dof[mesh_.cells.facet(c, i)]);
-            Eigen::Map<Eigen::Matrix<double, 9, 1>> block(coefficients + 9 * c);
+            Eigen::Map<sh4::Coefficients> block(coefficients + 9 * c);
             block = sh4::frame(sh4::project(mean));
         }
     }

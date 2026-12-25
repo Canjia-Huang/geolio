@@ -10,26 +10,29 @@
 /// Negative orders use sine and positive orders cosine, without Condon-Shortley phase.
 namespace geolio::sh4
 {
+    /// Real degree-four SH coefficients in order m = -4, ..., 4.
+    using Coefficients = Eigen::Matrix<double, 9, 1>;
+
     /**
      * @brief Evaluates a unit zonal harmonic using the addition theorem.
      * @param[in] n Unit direction on the sphere.
      * @return Real basis values scaled by sqrt(4 pi / 9).
      */
-    [[nodiscard]] Eigen::Matrix<double, 9, 1> zonal(const Eigen::Vector3d& n);
+    [[nodiscard]] Coefficients zonal(const Eigen::Vector3d& n);
 
     /**
      * @brief Encodes an octahedral frame following Huang et al. (2011), Eq. 7.
      * @param[in] R Orthonormal axes stored as columns.
      * @return Coefficients of norm sqrt(12). Divide by sqrt(12) for AlgoHex.
      */
-    [[nodiscard]] Eigen::Matrix<double, 9, 1> frame(const Eigen::Matrix3d& R);
+    [[nodiscard]] Coefficients frame(const Eigen::Matrix3d& R);
 
     /**
      * @brief Differentiates a degree-four harmonic under active rotations.
      * @param[in] q Real coefficients in increasing order.
      * @return Derivatives for world-space x, y and z rotations in radians, by column.
      */
-    [[nodiscard]] Eigen::Matrix<double, 9, 3> rotation_jacobian(const Eigen::Matrix<double, 9, 1>& q);
+    [[nodiscard]] Eigen::Matrix<double, 9, 3> rotation_jacobian(const Coefficients& q);
 
     /**
      * @brief Approximates the closest frame by seeded rotation ascent.
@@ -37,6 +40,6 @@ namespace geolio::sh4
      * @return Representative rotation, or identity for a zero input.
      * @throws std::invalid_argument If any coefficient is nonfinite.
      */
-    [[nodiscard]] Eigen::Matrix3d project(const Eigen::Matrix<double, 9, 1>& target);
+    [[nodiscard]] Eigen::Matrix3d project(const Coefficients& target);
 }
 #endif // GEOLIO_SPHERICAL_HARMONICS_H

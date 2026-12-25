@@ -14,7 +14,7 @@
 namespace geolio::sh4
 {
 
-    Eigen::Matrix<double, 9, 1> zonal(const Eigen::Vector3d& n) {
+    Coefficients zonal(const Eigen::Vector3d& n) {
         assert(std::abs(n.squaredNorm() - 1.) < 1e-8);
 
         // Real addition theorem: zonal(a).dot(zonal(b)) = P4(a.dot(b)).
@@ -24,28 +24,28 @@ namespace geolio::sh4
         const double c2 = std::sqrt(5.) / 4 * (7 * t - 1);
         const double c3 = std::sqrt(70.) / 4 * z;
         const double c4 = std::sqrt(35.) / 8;
-        Eigen::Matrix<double, 9, 1> q;
+        Coefficients q;
         q << c4 * 2 * a * b, c3 * (a * y + b * x), c2 * b, c1 * y, (35 * t * t - 30 * t + 3) / 8, c1 * x,
             c2 * a, c3 * (a * x - b * y), c4 * (a * a - b * b);
         return q;
     }
 
-    Eigen::Matrix<double, 9, 1> frame(const Eigen::Matrix3d& R) {
+    Coefficients frame(const Eigen::Matrix3d& R) {
         // P4(1) + 2 P4(0) = 7/4. Summation removes all signed permutations.
         return (4 / std::sqrt(7.)) * (zonal(R.col(0)) + zonal(R.col(1)) + zonal(R.col(2)));
     }
 
-    Eigen::Matrix<double, 9, 3> rotation_jacobian(const Eigen::Matrix<double, 9, 1>& q) {
+    Eigen::Matrix<double, 9, 3> rotation_jacobian(const Coefficients& q) {
         // Real angular momentum ladder, with [Ey, Ez] = Ex.
-        const auto dz = [](const Eigen::Matrix<double, 9, 1>& v) {
-            Eigen::Matrix<double, 9, 1> w;
+        const auto dz = [](const Coefficients& v) {
+            Coefficients w;
             // Signed harmonic orders make the z generator change sign at m = 0.
             for (int i = 0; i < 9; ++i)
                 w[i] = (4 - i) * v[8 - i];
             return w;
         };
-        const auto dy = [](const Eigen::Matrix<double, 9, 1>& v) {
-            Eigen::Matrix<double, 9, 1> w = Eigen::Matrix<double, 9, 1>::Zero();
+        const auto dy = [](const Coefficients& v) {
+            Coefficients w = Coefficients::Zero();
             for (GEO::index_t m = 0; m < 4; ++m) {
                 const double k = m == 0 ? std::sqrt(10.) : .5 * std::sqrt(20. - m * (m + 1));
                 w[5 + m] += k * v[4 + m];
@@ -64,7 +64,7 @@ namespace geolio::sh4
         return J;
     }
 
-    Eigen::Matrix3d project(const Eigen::Matrix<double, 9, 1>& target) {
+    Eigen::Matrix3d project(const Coefficients& target) {
         if (!target.allFinite()) {
             LOG::ERROR("Non-finite SH coefficients");
             throw std::invalid_argument("Non-finite SH coefficients");
@@ -73,7 +73,7 @@ namespace geolio::sh4
         const double norm = target.cwiseAbs().maxCoeff();
         if (norm == 0)
             return Eigen::Matrix3d::Identity();
-        const Eigen::Matrix<double, 9, 1> unit = (target / norm).normalized();
+        const Coefficients unit = (target / norm).normalized();
 
         static const auto seeds = [] {
             std::array<Eigen::Matrix3d, 5> rotations;

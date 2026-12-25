@@ -13,7 +13,7 @@
 namespace geolio::test
 {
     TEST(SHFrameField, BasisSymmetryAndDerivative) {
-        Eigen::Matrix<double, 9, 1> reference = Eigen::Matrix<double, 9, 1>::Zero();
+        sh4::Coefficients reference = sh4::Coefficients::Zero();
         reference[4] = std::sqrt(7.);
         reference[8] = std::sqrt(5.);
         EXPECT_LT((sh4::frame(Eigen::Matrix3d::Identity()) - reference).norm(), 1e-13);
@@ -77,7 +77,7 @@ namespace geolio::test
         SphericalHarmonicsCrossFrameField(mesh).compute(result.data());
         ASSERT_EQ(result.size(), 54u);
         for (GEO::index_t i = 0; i < 6; ++i) {
-            const Eigen::Map<const Eigen::Matrix<double, 9, 1>> q(result.data() + 9 * i);
+            const Eigen::Map<const sh4::Coefficients> q(result.data() + 9 * i);
             EXPECT_LT((q - sh4::frame(R)).norm(), 1e-4);
         }
     }
@@ -106,7 +106,7 @@ namespace geolio::test
             GEO::index_t cell = 0;
             std::array<GEO::index_t, 3> axes{0, 1, 2};
             do {
-                const Eigen::Map<const Eigen::Matrix<double, 9, 1>> q(data.data() + 9 * cell);
+                const Eigen::Map<const sh4::Coefficients> q(data.data() + 9 * cell);
                 for (const GEO::index_t axis : {axes.front(), axes.back()}) {
                     const double error = q.dot(sh4::zonal(normals.col(axis).normalized())) - std::sqrt(7.);
                     sum += error * error;
@@ -118,7 +118,7 @@ namespace geolio::test
         EXPECT_LT(residual(result), residual(initial));
 
         for (GEO::index_t i = 0; i < 6; ++i) {
-            const Eigen::Map<const Eigen::Matrix<double, 9, 1>> q(result.data() + 9 * i);
+            const Eigen::Map<const sh4::Coefficients> q(result.data() + 9 * i);
             EXPECT_NEAR(q.squaredNorm(), 12., 1e-10);
             EXPECT_LT((sh4::frame(sh4::project(q)) - q).norm(), 1e-8);
         }
@@ -151,7 +151,7 @@ namespace geolio::test
         EXPECT_EQ(storage.front(), sentinel);
         EXPECT_EQ(storage.back(), sentinel);
         for (GEO::index_t c = 0; c < mesh.cells.nb(); ++c) {
-            const Eigen::Map<const Eigen::Matrix<double, 9, 1>> q(storage.data() + 1 + 9 * c);
+            const Eigen::Map<const sh4::Coefficients> q(storage.data() + 1 + 9 * c);
             EXPECT_LT((q - sh4::frame(Eigen::Matrix3d::Identity())).norm(), 1e-8);
         }
     }
