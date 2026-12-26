@@ -25,7 +25,7 @@ namespace geolio::geobox
     class StreamlineTracingApplication : public BaseApplication {
     public:
         explicit StreamlineTracingApplication(ApplicationObjects& objects)
-            : BaseApplication("streamline tracing", objects)
+            : BaseApplication("Streamline Tracing", objects)
         {
             menu_tooltip_ = "Trace streamlines of a directional field.";
         }
@@ -191,7 +191,8 @@ namespace geolio::geobox
             GEO::Attribute<GEO::index_t> point_idx(mesh_out.edges.attributes(), "point_idx");
             tracer->append_tracing_points_to_mesh(mesh_out, &tracing_times, &point_idx);
 
-            const auto tracing_lines_object = std::make_shared<MeshObject>("tracing lines", "", mesh_out);
+            const auto tracing_lines_object = std::make_shared<MeshObject>(
+                result_name("Streamlines", mesh_object->name()), "", mesh_out);
             tracing_lines_object->display_attribute("vertices.tracing_times");
             objects_.push_back(tracing_lines_object);
 

@@ -105,7 +105,7 @@ namespace geolio::geobox
                     !std::all_of(frames.begin(), frames.end(), [](double x) { return std::isfinite(x); }))
                     LOG::Fail(std::runtime_error("Invalid frame field output."));
                 const auto result = std::make_shared<DirectionalObject>(
-                    application_name_ + " (" + source->name() + ")", "", 3, frames);
+                    result_name(application_name_, source->name()), "", 3, frames);
                 if (!result->attach_to(source, elements))
                     LOG::Fail(std::runtime_error("Cannot attach frames to the selected mesh."));
                 objects_.push_back(result);

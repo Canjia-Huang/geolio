@@ -7,6 +7,8 @@
 #include "application_registry.h"
 #include "attributes/local_feature_size_application.h"
 #include "mesh/local_operation_optimization_application.h"
+#include "parametrization/cubecover_application.h"
+#include "parametrization/algohex_cubecover_application.h"
 #include "mesh/mesh_clean_application.h"
 #include "mesh/mesh_compute_border_application.h"
 #include "mesh/mesh_connect_application.h"
@@ -23,7 +25,7 @@
 #include "directional/streamline_tracing_application.h"
 #include "attributes/attribute_manager_application.h"
 #ifdef GEOLIO_ENABLE_MIQ
-#include "mesh/mixed_integer_quadrangulation_application.h"
+#include "parametrization/mixed_integer_quadrangulation_application.h"
 #endif
 
 namespace geolio::geobox
@@ -66,14 +68,16 @@ namespace geolio::geobox
         geolio_register_BaseApplication_creator(MeshCleanApplication,                    "mesh");
         geolio_register_BaseApplication_creator(MeshComputeBorderApplication,            "mesh");
         geolio_register_BaseApplication_creator(MeshConnectApplication,                  "mesh");
-#ifdef GEOLIO_ENABLE_MIQ
-        geolio_register_BaseApplication_creator(MixedIntegerQuadratulationApplication,   "mesh");
-#endif
         geolio_register_BaseApplication_creator(LocalOperationOptimizationApplication,   "mesh", "optimization");
         geolio_register_BaseApplication_creator(MeshRepairColocateApplication,           "mesh", "repair");
         geolio_register_BaseApplication_creator(MeshRepairTriangulateApplication,        "mesh", "repair");
         geolio_register_BaseApplication_creator(MeshRandomSamplingApplication,           "mesh");
         geolio_register_BaseApplication_creator(MotorcycleComplexApplication,            "mesh");
+#ifdef GEOLIO_ENABLE_MIQ
+        geolio_register_BaseApplication_creator(MixedIntegerQuadratulationApplication,   "parametrization");
+#endif
+        geolio_register_BaseApplication_creator(CubeCoverApplication,                   "parametrization");
+        geolio_register_BaseApplication_creator(AlgoHexCubeCoverApplication,            "parametrization");
     }
 }
 

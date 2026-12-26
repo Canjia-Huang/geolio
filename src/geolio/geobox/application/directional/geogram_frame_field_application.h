@@ -12,7 +12,7 @@ namespace geolio::geobox
     class GeogramFrameFieldApplication : public FrameFieldApplicationBase {
     public:
         explicit GeogramFrameFieldApplication(ApplicationObjects& objects)
-            : FrameFieldApplicationBase("Geogram frame field", objects, Input::Surface) {
+            : FrameFieldApplicationBase("Geogram Frame Field", objects, Input::Surface) {
             menu_tooltip_ = "Generate a Geogram frame field from surface triangles.";
         }
 

@@ -12,7 +12,7 @@ namespace geolio::geobox
     class MeshComputeBorderApplication : public BaseApplication {
     public:
         explicit MeshComputeBorderApplication(ApplicationObjects& objects)
-            : BaseApplication("compute border", objects)
+            : BaseApplication("Compute Border", objects)
         {
             menu_tooltip_ = "GEO::Mesh.cells.compute_border()";
         }

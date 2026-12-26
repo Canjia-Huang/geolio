@@ -13,7 +13,7 @@ namespace geolio::geobox
     class MeshConnectApplication : public BaseApplication {
     public:
         explicit MeshConnectApplication(std::vector<std::shared_ptr<BaseObject>>& objects)
-            : BaseApplication("connect", objects)
+            : BaseApplication("Connect", objects)
         {
             menu_tooltip_ = "GEO::mesh.facets/cells.connect()";
         }

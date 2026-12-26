@@ -127,6 +127,7 @@ target_link_libraries(${PROJECT_NAME}_tests_deps PRIVATE
 geolio_configure_test_target(${PROJECT_NAME}_tests_deps)
 
 add_subdirectory(common)
+add_subdirectory(CubeCover)
 add_subdirectory(mesh)
 add_subdirectory(directional)
 add_subdirectory(LpCVT)

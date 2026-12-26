@@ -13,7 +13,7 @@ namespace geolio::geobox
     class MeshRepairColocateApplication : public BaseApplication {
     public:
         explicit MeshRepairColocateApplication(std::vector<std::shared_ptr<BaseObject>>& objects)
-            : BaseApplication("colocate", objects)
+            : BaseApplication("Colocate", objects)
         {
             menu_tooltip_ = "GEO::mesh_colocate_vertices_no_check(...)";
         }

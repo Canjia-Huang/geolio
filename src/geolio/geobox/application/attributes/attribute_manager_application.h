@@ -19,7 +19,7 @@ namespace geolio::geobox
     class AttributeManagerApplication : public BaseApplication {
     public:
         explicit AttributeManagerApplication(ApplicationObjects& objects)
-            : BaseApplication("manager", objects)
+            : BaseApplication("Manager", objects)
         {
             menu_tooltip_ = "Attribute manage";
         }

@@ -182,6 +182,14 @@ namespace geolio::geobox
         }
 
     protected:
+        /// Name generated scene objects after their result and primary source mesh.
+        [[nodiscard]] static std::string result_name(
+            const std::string& result,
+            const std::string& source_name
+            ) {
+            return result + " (" + source_name + ")";
+        }
+
         /**
          * @brief Hook: derived classes draw the window body here.
          */

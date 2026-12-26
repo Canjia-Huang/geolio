@@ -16,7 +16,7 @@ namespace geolio::geobox
     class CentroidalVoronoiTesselationApplication : public BaseApplication {
     public:
         explicit CentroidalVoronoiTesselationApplication(ApplicationObjects& objects)
-            : BaseApplication("centroidal Voronoi tesselation", objects)
+            : BaseApplication("Centroidal Voronoi Tessellation", objects)
         {
             menu_tooltip_ = "GEO::CentroidalVoronoiTesselation";
         }

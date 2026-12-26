@@ -46,7 +46,7 @@ namespace geolio
          * @pre `mesh.facets.are_simplices()`.
          * @pre `mesh_fc_uv` is bound, has dimension 2 and one entry per facet corner.
          */
-        explicit MixedIntegerQuadrangulation(
+        MixedIntegerQuadrangulation(
             const GEO::Mesh& mesh,
             GEO::Attribute<double>& mesh_fc_uv
             ) : mesh_(mesh), mesh_fc_uv_(mesh_fc_uv)
