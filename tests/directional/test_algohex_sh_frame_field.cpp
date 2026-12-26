@@ -6,6 +6,9 @@
 #include <array>
 #include <cmath>
 #include <set>
+#include <spdlog/sinks/ostream_sink.h>
+#include <spdlog/spdlog.h>
+#include <sstream>
 #include <vector>
 
 namespace geolio::test
@@ -111,6 +114,50 @@ namespace geolio::test
             EXPECT_LT((cells.col(c) - sh4::frame(sh4::project(target))).norm(), 1e-10);
         }
         export_sh_frames(mesh, cells);
+    }
+
+    TEST(AlgoHexSH, WarnsOncePerSolveOnlyForSplitCandidates) {
+        GEO::Mesh mesh;
+        for (const Eigen::Vector3d& point : std::array<Eigen::Vector3d, 4>{
+                 Eigen::Vector3d::Zero(), Eigen::Vector3d::UnitX(),
+                 Eigen::Vector3d::UnitY(), Eigen::Vector3d::UnitZ()})
+            mesh.vertices.create_vertex(point.data());
+        mesh.cells.create_tet(0, 1, 2, 3);
+        mesh.cells.connect();
+        AlgoHexSHFrameField field(mesh);
+        std::vector<double> cells(field.value_count()), vertices(9 * mesh.vertices.nb());
+
+        std::ostringstream log;
+        const auto sink = std::make_shared<spdlog::sinks::ostream_sink_mt>(log);
+        sink->set_pattern("%l %v");
+        const auto logger = spdlog::default_logger();
+        logger->sinks().push_back(sink);
+        struct RestoreSinks {
+            std::shared_ptr<spdlog::logger> logger;
+            ~RestoreSinks() { logger->sinks().pop_back(); }
+        } restore{logger};
+
+        // No interior chords or faces, and all boundary edges are smooth.
+        field.dihedral_angle = 180.;
+        field.compute(cells.data());
+        EXPECT_EQ(log.str().find("split_for_dof"), std::string::npos);
+
+        // All four faces qualify. Each solve should issue just one warning.
+        field.dihedral_angle = 70.;
+        for (const bool vertex_output : {false, true}) {
+            log.str({});
+            if (vertex_output)
+                field.compute_vertices(vertices.data());
+            else
+                field.compute(cells.data());
+            const auto message = log.str();
+            EXPECT_NE(message.find("warning"), std::string::npos);
+            const auto first = message.find("split_for_dof");
+            ASSERT_NE(first, std::string::npos);
+            EXPECT_EQ(message.find("split_for_dof", first + 1), std::string::npos);
+        }
+        EXPECT_EQ(mesh.vertices.nb(), 4);
+        EXPECT_EQ(mesh.cells.nb(), 1);
     }
 
     TEST(AlgoHexSH, InvalidInputs) {

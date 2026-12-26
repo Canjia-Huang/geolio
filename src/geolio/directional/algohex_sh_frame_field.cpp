@@ -58,7 +58,11 @@ namespace geolio
                             .cast<double>();
                     return Eigen::Map<const Eigen::Vector3d>(mesh.vertices.point_ptr(v));
                 };
-                std::map<std::pair<GEO::index_t, GEO::index_t>, Eigen::Vector3d> first_normal;
+                struct BoundaryEdge {
+                    Eigen::Vector3d first_normal;
+                    bool sharp = false;
+                };
+                std::map<std::pair<GEO::index_t, GEO::index_t>, BoundaryEdge> boundary_edges;
                 std::vector<std::vector<Eigen::Vector3d>> normals(degree.size()), tangents(degree.size());
                 const double threshold = std::cos(angle * std::numbers::pi / 180.);
                 for (const GEO::index_t c : mesh.cells) {
@@ -88,8 +92,10 @@ namespace geolio
                         for (int j = 0; j < 3; ++j) {
                             const auto v = face[j], w = face[(j + 1) % 3];
                             normals[v].push_back(normal);
-                            const auto [it, fresh] = first_normal.emplace(std::minmax(v, w), normal);
-                            if (!fresh && it->second.dot(normal) < threshold) {
+                            const auto [it, fresh] =
+                                boundary_edges.try_emplace(std::minmax(v, w), BoundaryEdge{normal});
+                            if (!fresh && it->second.first_normal.dot(normal) < threshold) {
+                                it->second.sharp = true;
                                 const Eigen::Vector3d direction = ((point(w) - point(v)) / scale).normalized();
                                 tangents[v].push_back(direction);
                                 tangents[w].push_back(-direction);
@@ -99,10 +105,49 @@ namespace geolio
                 }
                 std::sort(edges.begin(), edges.end());
                 edges.erase(std::unique(edges.begin(), edges.end()), edges.end());
+                // TODO: Implement AlgoHex split_for_dof on a temporary mesh and map
+                // vertex and cell outputs back to the original mesh ordering.
+                // With automatic tagging, all boundary faces are feature faces.
+                bool needs_split = false;
                 for (const auto& [v, w] : edges) {
                     ++degree[v];
                     ++degree[w];
+                    if (needs_split || normals[v].empty() || normals[w].empty())
+                        continue;
+                    // An interior chord of the boundary, or a smooth boundary edge
+                    // joining two vertices that both lie on sharp features.
+                    const auto edge = boundary_edges.find({v, w});
+                    needs_split = edge == boundary_edges.end() ||
+                        (!edge->second.sharp && !tangents[v].empty() && !tangents[w].empty());
                 }
+
+                // Check the remaining face candidates on the original topology.
+                for (const GEO::index_t c : mesh.cells) {
+                    if (needs_split)
+                        break;
+                    for (GEO::index_t i = 0; i < 4 && !needs_split; ++i) {
+                        const auto other = mesh.cells.tet_adjacent(c, i);
+                        if (other != GEO::NO_CELL && other < c)
+                            continue;
+                        const auto a = mesh.cells.tet_facet_vertex(c, i, 0);
+                        const auto b = mesh.cells.tet_facet_vertex(c, i, 1);
+                        const auto d = mesh.cells.tet_facet_vertex(c, i, 2);
+                        if (other != GEO::NO_CELL) {
+                            needs_split = !normals[a].empty() && !normals[b].empty() && !normals[d].empty();
+                        } else {
+                            const int sharp_edges = boundary_edges.at(std::minmax(a, b)).sharp +
+                                                    boundary_edges.at(std::minmax(b, d)).sharp +
+                                                    boundary_edges.at(std::minmax(d, a)).sharp;
+                            needs_split = sharp_edges >= 2;
+                        }
+                    }
+                }
+                if (needs_split) {
+                    LOG::WARN("AlgoHexSHFrameField detected a split_for_dof candidate. Continuing without "
+                              "refinement may leave too few constraints for feature alignment. Components "
+                              "without direction constraints default to the identity frame.");
+                }
+
                 for (const GEO::index_t v : mesh.vertices) {
                     const auto& directions = tangents[v];
                     if (directions.size() == 1) {
