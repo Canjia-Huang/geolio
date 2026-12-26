@@ -130,7 +130,16 @@ namespace geolio::test
         ASSERT_TRUE(field->attach_to(source,GEO::MESH_CELLS));
         panel.mode_ = static_cast<int>(CubeCover::Mode::Seamless);
         panel.scale_ = 2;
+        auto& library = geobox::ColormapLibrary::instance();
+        std::vector<geobox::ColormapInfo> palettes(3);
+        palettes[0].name = "french";
+        palettes[1].name = "rainbow";
+        palettes[2].name = geobox::RANDOM_COLORMAP_NAME;
+        library.set_colormaps(std::move(palettes));
         panel.perform(source);
+        const auto preview = std::dynamic_pointer_cast<geobox::MeshObject>(scene.back());
+        EXPECT_TRUE(preview && preview->colormap_name() == "rainbow");
+        library.set_colormaps({});
         ASSERT_TRUE(GEO::Attribute<double>::is_defined(attributes,"cubecover_uvw",3)) << panel.message_;
         GEO::Attribute<double> output(attributes,"cubecover_uvw");
         EXPECT_NEAR(output[3]-output[0],2.,1e-12);

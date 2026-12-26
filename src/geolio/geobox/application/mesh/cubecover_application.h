@@ -89,7 +89,9 @@ namespace geolio::geobox {
             const auto* attribute = wireframe.edges.nb() ? "edges.grid_axis" : "vertices.is_grid_point";
             if (!grid->display_attribute(attribute))
                 LOG::Fail(std::runtime_error("Cannot display the CubeCover grid attribute."));
-            grid->set_colormap(RANDOM_COLORMAP_NAME);
+            // Match the second entry in the attribute palette (currently rainbow).
+            if (const auto* second = ColormapLibrary::instance().colormap(1))
+                grid->set_colormap(second->name);
             return grid;
         }
 
