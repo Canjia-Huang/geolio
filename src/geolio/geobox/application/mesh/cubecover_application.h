@@ -1,7 +1,9 @@
 #pragma once
 
 #include <geolio/CubeCover/cubecover.h>
+#include <geolio/CubeCover/integer_grid.h>
 #include <geolio/common/log.h>
+#include <geolio/geobox/colormap.h>
 #include <geolio/geobox/application/base_application.h>
 #include <algorithm>
 #include <cmath>
@@ -61,6 +63,7 @@ namespace geolio::geobox {
                 ImGui::Checkbox("CoMISo multiple rounding", &comiso_);
 #endif
             ImGui::TextWrapped("Output: cell_corners.cubecover_uvw (replaced on success).");
+            ImGui::TextWrapped("New wireframe colored by edges.grid_axis (0 = U, 1 = V, 2 = W).");
             const bool valid = std::isfinite(scale_) && scale_>0;
             if (!valid) ImGui::TextWrapped("Scale must be finite and positive.");
             ImGui::BeginDisabled(!valid);
@@ -69,7 +72,28 @@ namespace geolio::geobox {
             if (!message_.empty()) ImGui::TextWrapped("%s", message_.c_str());
         }
 
-        /// Solve on a private copy and publish UVW only after validation succeeds.
+        /// Prepare the grid before publishing either result. Keep local chart seams separate.
+        [[nodiscard]] static std::shared_ptr<MeshObject> make_grid(
+            const GEO::Mesh& mesh,
+            const GEO::Attribute<double>& uvw,
+            const std::string& source_name
+            ) {
+            GEO::Mesh wireframe;
+            extract_integer_grid(mesh, uvw, wireframe);
+            if (wireframe.vertices.nb() == 0)
+                return nullptr;
+
+            const auto grid = std::make_shared<MeshObject>(
+                "CubeCover Grid (" + source_name + ")", "", wireframe);
+            // A chart touching an integer triple may contribute only a point.
+            const auto* attribute = wireframe.edges.nb() ? "edges.grid_axis" : "vertices.is_grid_point";
+            if (!grid->display_attribute(attribute))
+                LOG::Fail(std::runtime_error("Cannot display the CubeCover grid attribute."));
+            grid->set_colormap(RANDOM_COLORMAP_NAME);
+            return grid;
+        }
+
+        /// Publish UVW to the source and add a separate visible wireframe to the scene.
         void perform(const std::shared_ptr<MeshObject>& source) {
             message_.clear();
             if (!source || !accepts(source->mesh()) || !std::isfinite(scale_) || scale_<=0) {
@@ -103,13 +127,27 @@ namespace geolio::geobox {
 #endif
                 solver.solve(input->vectors());
                 const auto invalid = solver.count_flipped_tets(true);
-                const auto summary = "Updated cubecover_uvw. Inverted or flat cells: " + std::to_string(invalid);
+                const auto grid = make_grid(mesh, uvw, source->name());
+                auto summary = "Updated cubecover_uvw. Inverted or flat cells: " + std::to_string(invalid);
+                if (grid) {
+                    summary += ". Grid edges: " + std::to_string(grid->mesh().edges.nb());
+                    objects_.reserve(objects_.size() + 1);
+                } else {
+                    summary += ". No integer grid points or lines in these charts.";
+                }
+
                 GEO::Attribute<double> output;
                 if (exists) output.bind(attributes,name);
                 else output.create_vector_attribute(attributes,name,3);
                 std::copy_n(uvw.data(),std::size_t{3}*uvw.size(),output.data());
                 source->mesh_changed();
-                message_ = summary;
+                if (grid) {
+                    objects_.push_back(grid);
+                    // Keep the volume and its input frames from obscuring interior lines.
+                    source->set_visible(false);
+                    input->set_visible(false);
+                }
+                message_ = std::move(summary);
             } catch (const std::exception& error) {
                 message_ = error.what();
             }

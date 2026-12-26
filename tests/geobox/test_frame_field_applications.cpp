@@ -69,12 +69,38 @@ namespace geolio::test
         using CubeCoverApplication::accepts;
         using CubeCoverApplication::draw_window_contents;
         using CubeCoverApplication::message_;
+        using CubeCoverApplication::make_grid;
         using CubeCoverApplication::mode_;
         using CubeCoverApplication::perform;
         using CubeCoverApplication::scale_;
         using CubeCoverApplication::selected_field_;
         using CubeCoverApplication::slider_width_;
     };
+
+    TEST(FrameFieldApplications, CubeCoverPreviewWithoutEdges) {
+        const auto source = make_frame_source();
+        const auto& mesh = source->mesh();
+        GEO::Attribute<double> uvw;
+        uvw.create_vector_attribute(mesh.cell_corners.attributes(), "test_uvw", 3);
+        // A translated chart contained strictly within one lattice cell is empty.
+        for (const auto t : mesh.cells) {
+            for (GEO::index_t i = 0; i < 4; ++i) {
+                const auto& p = mesh.vertices.point(mesh.cells.vertex(t, i));
+                for (GEO::index_t k = 0; k < 3; ++k)
+                    uvw[3 * mesh.cells.corner(t, i) + k] = 0.5 + 0.1 * p[k];
+            }
+        }
+        EXPECT_FALSE(CubeCoverPanel::make_grid(mesh, uvw, "empty"));
+        // Only the origin is integral. Every outgoing edge has three positive components.
+        for (const auto t : mesh.cells)
+            for (GEO::index_t k = 0; k < 3; ++k)
+                uvw[3 * mesh.cells.corner(t, 0) + k] = 0.;
+        const auto points = CubeCoverPanel::make_grid(mesh, uvw, "points");
+        ASSERT_TRUE(points);
+        EXPECT_EQ(points->mesh().vertices.nb(), 2u);
+        EXPECT_EQ(points->mesh().edges.nb(), 0u);
+        EXPECT_EQ(points->displayed_attribute(), "vertices.is_grid_point");
+    }
 
     TEST(FrameFieldApplications, CubeCoverMeshMenuAndSuppliedFrames) {
         geobox::register_additional_Applications();
@@ -110,6 +136,21 @@ namespace geolio::test
         EXPECT_NEAR(output[3]-output[0],2.,1e-12);
         EXPECT_NEAR(output[7]-output[1],2.,1e-12);
         EXPECT_NEAR(output[11]-output[2],2.,1e-12);
+        ASSERT_EQ(scene.size(), 4u);
+        const auto grid = std::dynamic_pointer_cast<geobox::MeshObject>(scene.back());
+        ASSERT_TRUE(grid);
+        EXPECT_TRUE(grid->visible());
+        EXPECT_FALSE(source->visible());
+        EXPECT_FALSE(field->visible());
+        EXPECT_TRUE(other->visible());
+        EXPECT_EQ(grid->painting_mode(), geobox::PaintingMode::ATTRIBUTE);
+        EXPECT_EQ(grid->displayed_attribute(), "edges.grid_axis");
+        // Each scale-two simplex contributes 10 points and 12 segments independently.
+        EXPECT_EQ(grid->mesh().vertices.nb(), 20u);
+        EXPECT_EQ(grid->mesh().edges.nb(), 24u);
+        EXPECT_EQ(grid->mesh().cells.nb(), 0u);
+        EXPECT_TRUE(grid->mesh().vertices.attributes().is_defined("is_grid_point"));
+        EXPECT_EQ(source->mesh().edges.nb(), 0u);
         output.fill(42.);
         panel.selected_field_.reset();
         panel.perform(source);
@@ -120,7 +161,8 @@ namespace geolio::test
         panel.perform(source);
         EXPECT_FALSE(panel.message_.empty());
         for (GEO::index_t i=0; i<24; ++i) EXPECT_EQ(output[i],42.);
-        EXPECT_EQ(scene.size(),3u);
+        EXPECT_EQ(scene.size(), 4u);
+        EXPECT_EQ(scene.back(), grid);
     }
 
     TEST(FrameFieldApplications, AlgoHexCubeCoverCellCorners) {
@@ -213,7 +255,9 @@ namespace geolio::test
         EXPECT_FALSE(source->mesh().cell_corners.attributes().is_defined("cubecover_uvw"));
         click_perform(smooth);
         check_result(scene,source,GEO::MESH_CELLS,true);
-        click_perform(cover, 0);
+        cover.mode_ = static_cast<int>(CubeCover::Mode::Seamless);
+        cover.scale_ = 3.;
+        click_perform(cover);
         EXPECT_TRUE(GEO::Attribute<double>::is_defined(
             source->mesh().cell_corners.attributes(),"cubecover_uvw",3)) << cover.message_;
         EXPECT_EQ(source->mesh().cells.tet_adjacent(0,3),GEO::NO_CELL);
