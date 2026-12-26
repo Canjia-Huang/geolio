@@ -1,3 +1,4 @@
+#include <geolio/common/log.h>
 #include <geolio/directional/algohex_sh_frame_field.h>
 #include <geolio/directional/spherical_harmonics.h>
 #include "sh_frame_field_visualization.h"
@@ -8,7 +9,6 @@
 #include <cmath>
 #include <set>
 #include <spdlog/sinks/ostream_sink.h>
-#include <spdlog/spdlog.h>
 #include <sstream>
 #include <vector>
 
@@ -175,7 +175,9 @@ namespace geolio::test
         std::ostringstream log;
         const auto sink = std::make_shared<spdlog::sinks::ostream_sink_mt>(log);
         sink->set_pattern("%l %v");
-        const auto logger = spdlog::default_logger();
+        // A Windows DLL and its test executable can have separate spdlog registries.
+        const LOG::Category category{"algohex_sh_frame_field"};
+        const auto logger = category.Logger();
         logger->sinks().push_back(sink);
         struct RestoreSinks {
             std::shared_ptr<spdlog::logger> logger;

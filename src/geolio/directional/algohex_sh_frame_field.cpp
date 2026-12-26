@@ -143,7 +143,9 @@ namespace geolio
                     }
                 }
                 if (needs_split) {
-                    LOG::WARN("AlgoHexSHFrameField detected a split_for_dof candidate. Continuing without "
+                    static const LOG::Category category{"algohex_sh_frame_field"};
+                    LOG::WARN(category,
+                              "AlgoHexSHFrameField detected a split_for_dof candidate. Continuing without "
                               "refinement may leave too few constraints for feature alignment. Components "
                               "without direction constraints default to the identity frame.");
                 }
