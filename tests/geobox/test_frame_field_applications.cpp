@@ -74,7 +74,6 @@ namespace geolio::test
         using CubeCoverApplication::scale_;
         using CubeCoverApplication::selected_field_;
         using CubeCoverApplication::slider_width_;
-        using CubeCoverApplication::use_field_;
     };
 
     TEST(FrameFieldApplications, CubeCoverMeshMenuAndSuppliedFrames) {
@@ -95,7 +94,9 @@ namespace geolio::test
         CubeCoverPanel panel(scene);
         EXPECT_FALSE(panel.accepts(make_frame_source(true)->mesh()));
         EXPECT_EQ(panel.mode_,static_cast<int>(CubeCover::Mode::IntegerGridMap));
-        panel.use_field_ = true;
+        panel.perform(source);
+        EXPECT_FALSE(attributes.is_defined("cubecover_uvw"));
+        EXPECT_FALSE(panel.message_.empty());
         panel.selected_field_ = field;
         ASSERT_TRUE(field->attach_to(other,GEO::MESH_CELLS));
         panel.perform(source);
@@ -110,6 +111,9 @@ namespace geolio::test
         EXPECT_NEAR(output[7]-output[1],2.,1e-12);
         EXPECT_NEAR(output[11]-output[2],2.,1e-12);
         output.fill(42.);
+        panel.selected_field_.reset();
+        panel.perform(source);
+        for (GEO::index_t i=0; i<24; ++i) EXPECT_EQ(output[i],42.);
         const auto bad = std::make_shared<geobox::DirectionalObject>("bad","",3,std::vector<double>(18));
         ASSERT_TRUE(bad->attach_to(source,GEO::MESH_CELLS));
         panel.selected_field_ = bad;
@@ -169,7 +173,7 @@ namespace geolio::test
         io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
         const auto source = make_frame_source();
         geobox::ApplicationObjects scene{source};
-        const auto click_perform = [&](auto& panel) {
+        const auto click_perform = [&](auto& panel, std::size_t added = 1) {
             const auto before = scene.size();
             const auto draw = [&] {
                 ImGui::NewFrame();
@@ -190,20 +194,23 @@ namespace geolio::test
             draw();
             io.AddMouseButtonEvent(0, false);
             draw();
-            EXPECT_EQ(scene.size(), before + 1) << panel.application_name();
+            EXPECT_EQ(scene.size(), before + added) << panel.application_name();
         };
         FramePanel<geobox::CurvatureFrameFieldApplication> curvature(scene);
         SmoothPanel smooth(scene);
         FramePanel<geobox::AlgoHexSHFrameFieldApplication> algohex(scene);
-        click_perform(curvature);
-        click_perform(smooth);
-        click_perform(algohex);
         CubeCoverPanel cover(scene);
-        click_perform(cover);
+        click_perform(cover, 0);
+        EXPECT_TRUE(cover.message_.empty()); // Disabled button never invoked perform().
+        EXPECT_FALSE(source->mesh().cell_corners.attributes().is_defined("cubecover_uvw"));
+        click_perform(smooth);
         check_result(scene,source,GEO::MESH_CELLS,true);
+        click_perform(cover, 0);
         EXPECT_TRUE(GEO::Attribute<double>::is_defined(
             source->mesh().cell_corners.attributes(),"cubecover_uvw",3)) << cover.message_;
         EXPECT_EQ(source->mesh().cells.tet_adjacent(0,3),GEO::NO_CELL);
+        click_perform(curvature);
+        click_perform(algohex);
         ImGui::DestroyContext();
     }
 
