@@ -1,0 +1,169 @@
+#include <geolio/geobox/application/register_applications.h>
+#include <gtest/gtest.h>
+#include <set>
+
+namespace geolio::test
+{
+    namespace
+    {
+        /// Expose the same actions used by the ImGui controls without a renderer.
+        template <class Application>
+        class FramePanel : public Application {
+        public:
+            using Application::Application;
+            using Application::accepts;
+            using Application::perform;
+            using Application::draw_window_contents;
+            using Application::slider_width_;
+            using Application::vertices_;
+        };
+
+        class SmoothPanel : public FramePanel<geobox::SphericalHarmonicsFrameFieldApplication> {
+        public:
+            using FramePanel::FramePanel;
+            using SphericalHarmonicsFrameFieldApplication::mode_;
+            using SphericalHarmonicsFrameFieldApplication::initial_weight_;
+        };
+
+        /// Two tetrahedra sharing a face. Leave connectivity and borders to the application.
+        std::shared_ptr<geobox::MeshObject> make_frame_source(bool surface = false) {
+            GEO::Mesh mesh;
+            mesh.vertices.create_vertices(5);
+            mesh.vertices.point(0) = GEO::vec3(0, 0, 0);
+            mesh.vertices.point(1) = GEO::vec3(1, 0, 0);
+            mesh.vertices.point(2) = GEO::vec3(0, 1, 0);
+            mesh.vertices.point(3) = GEO::vec3(0, 0, 1);
+            mesh.vertices.point(4) = GEO::vec3(0, 0, -1);
+            mesh.cells.create_tet(0, 1, 2, 3);
+            mesh.cells.create_tet(0, 2, 1, 4);
+            if (surface) {
+                mesh.cells.connect();
+                mesh.cells.compute_borders();
+                mesh.cells.clear();
+            }
+            return std::make_shared<geobox::MeshObject>("sample", "", mesh);
+        }
+
+        void check_result(const geobox::ApplicationObjects& scene,
+                          const std::shared_ptr<geobox::MeshObject>& source,
+                          GEO::MeshElementsFlags elements, bool orthonormal) {
+            const auto result = std::dynamic_pointer_cast<geobox::DirectionalObject>(scene.back());
+            ASSERT_NE(result, nullptr);
+            EXPECT_EQ(result->mesh_object().lock(), source);
+            EXPECT_EQ(result->subelements(), elements);
+            EXPECT_EQ(result->vectors_nb_per_element(), 3);
+            ASSERT_EQ(result->nb_frames(), source->mesh().get_subelements_by_type(elements).nb());
+            for (GEO::index_t i = 0; i < result->nb_frames(); ++i) {
+                const Eigen::Map<const Eigen::Matrix3d> axes(result->frames() + 9 * i);
+                EXPECT_TRUE(axes.allFinite());
+                if (orthonormal) {
+                    EXPECT_NEAR(axes.determinant(), 1., 1e-10);
+                    EXPECT_LT((axes.transpose() * axes - Eigen::Matrix3d::Identity()).norm(), 1e-10);
+                }
+            }
+        }
+    }
+
+    TEST(FrameFieldApplications, RegisteredInDirectionalMenu) {
+        geobox::register_additional_Applications();
+        geobox::ApplicationObjects scene;
+        std::set<std::string> names;
+        for (const auto& entry : geobox::BaseApplicationRegistry::instance().entries()) {
+            if (entry.menu_path == std::vector<std::string>{"directional"})
+                names.insert(entry.creator(entry.menu_path, scene)->application_name());
+        }
+        for (const auto* name : {"Geogram frame field", "curvature frame field", "SH frame field", "AlgoHex SH frame field"})
+            EXPECT_TRUE(names.contains(name)) << name;
+    }
+
+    /// Exercise automatic mesh selection and the Perform button in a headless ImGui frame.
+    TEST(FrameFieldApplications, PerformButtonsCreateCellFields) {
+        ImGui::CreateContext();
+        ImGuiIO& io = ImGui::GetIO();
+        io.DisplaySize = ImVec2(1280.f, 720.f);
+        io.IniFilename = nullptr;
+        io.LogFilename = nullptr;
+        io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+        const auto source = make_frame_source();
+        geobox::ApplicationObjects scene{source};
+        const auto click_perform = [&](auto& panel) {
+            const auto before = scene.size();
+            const auto draw = [&] {
+                ImGui::NewFrame();
+                ImGui::SetNextWindowPos(ImVec2(20, 20));
+                ImGui::SetNextWindowSize(ImVec2(480, 580));
+                ImGui::Begin(panel.application_name().c_str());
+                panel.slider_width_ = 180;
+                panel.draw_window_contents();
+                const ImVec2 button = ImGui::GetItemRectMin();
+                ImGui::End();
+                ImGui::EndFrame();
+                return button;
+            };
+            const ImVec2 button = draw();
+            io.AddMousePosEvent(button.x + 8, button.y + 8);
+            draw();
+            io.AddMouseButtonEvent(0, true);
+            draw();
+            io.AddMouseButtonEvent(0, false);
+            draw();
+            EXPECT_EQ(scene.size(), before + 1) << panel.application_name();
+        };
+        FramePanel<geobox::CurvatureFrameFieldApplication> curvature(scene);
+        SmoothPanel smooth(scene);
+        FramePanel<geobox::AlgoHexSHFrameFieldApplication> algohex(scene);
+        click_perform(curvature);
+        click_perform(smooth);
+        click_perform(algohex);
+        ImGui::DestroyContext();
+    }
+
+    TEST(FrameFieldApplications, CurvatureUsesOriginalFacetsOrCells) {
+        const auto surface = make_frame_source(true);
+        const auto volume = make_frame_source();
+        geobox::ApplicationObjects scene{surface, volume};
+        FramePanel<geobox::CurvatureFrameFieldApplication> curvature(scene);
+        ASSERT_TRUE(curvature.accepts(surface->mesh()));
+        curvature.perform(surface);
+        check_result(scene, surface, GEO::MESH_FACETS, false);
+        curvature.perform(volume);
+        check_result(scene, volume, GEO::MESH_CELLS, false);
+        EXPECT_EQ(volume->mesh().facets.nb(), 0);
+        EXPECT_EQ(volume->mesh().cells.tet_adjacent(0, 3), GEO::NO_CELL);
+        EXPECT_EQ(scene.size(), 4);
+    }
+
+    TEST(FrameFieldApplications, BothDiscretizationsAndNativeVertexFrames) {
+        const auto source = make_frame_source();
+        geobox::ApplicationObjects scene{source};
+        SmoothPanel smooth(scene);
+        FramePanel<geobox::AlgoHexSHFrameFieldApplication> algohex(scene);
+        for (const int mode : {0, 1}) {
+            smooth.mode_ = mode;
+            smooth.perform(source);
+            check_result(scene, source, GEO::MESH_CELLS, true);
+        }
+        algohex.perform(source);
+        check_result(scene, source, GEO::MESH_CELLS, true);
+        algohex.vertices_ = true;
+        algohex.perform(source);
+        check_result(scene, source, GEO::MESH_VERTICES, true);
+        EXPECT_EQ(scene.size(), 5);
+        EXPECT_EQ(source->mesh().cells.tet_adjacent(0, 3), GEO::NO_CELL);
+        EXPECT_EQ(source->mesh().facets.nb(), 0);
+    }
+
+    TEST(FrameFieldApplications, RejectsSurfacesAndFailedSolvesWithoutAddingObjects) {
+        const auto source = make_frame_source();
+        const auto surface = make_frame_source(true);
+        geobox::ApplicationObjects scene{source, surface};
+        SmoothPanel smooth(scene);
+        FramePanel<geobox::AlgoHexSHFrameFieldApplication> algohex(scene);
+        EXPECT_FALSE(smooth.accepts(surface->mesh()));
+        EXPECT_FALSE(algohex.accepts(surface->mesh()));
+        algohex.perform(surface);
+        smooth.initial_weight_ = -1.;
+        EXPECT_NO_THROW(smooth.perform(source));
+        EXPECT_EQ(scene.size(), 2);
+    }
+}

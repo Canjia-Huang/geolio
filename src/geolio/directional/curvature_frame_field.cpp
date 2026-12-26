@@ -2,7 +2,7 @@
 // Created by huangcanjia <huangcanjia0214@gmail.com> on 2026/10/3.
 // Copyright (c) 2026 Graphics@XMU (https://graphics.xmu.edu.cn). All rights reserved.
 //
-#include "frame_field.h"
+#include "curvature_frame_field.h"
 #include <geogram/basic/assert.h>
 #include <geogram/basic/geometry.h>
 #include <geogram/mesh/mesh.h>
@@ -12,13 +12,14 @@
 #include <geolio/common/log.h>
 #include <algorithm>
 #include <cmath>
+#include <stdexcept>
 
 /****************************************************************************/
 /*            Ported from Geogram's mesh/mesh_frame_field.cpp               */
 /****************************************************************************/
 
 // Geogram keeps its curvature machinery in an anonymous namespace of its own translation
-// unit, next to its FrameField implementation, so a derived class cannot reach any of it:
+// unit, next to its FrameField implementation, so it is unavailable here:
 // MeshFacetBasis (a local orthonormal basis of a facet), NormalCycle (the curvature tensor
 // estimator) and the estimation of the two principal curvature directions with their
 // magnitudes. The three are reproduced below, algorithm unchanged. Compared with Geogram's
@@ -82,9 +83,9 @@ namespace {
     /**
      * @brief Estimates the curvature tensor using a set of samples, each sample being a
      *        vector and a dihedral angle.
-     * @details The algorithm is detailed in the following reference: Restricted Delaunay
-     *          Triangulation and Normal Cycle, D. Cohen-Steiner and J.M. Morvan,
-     *          SOCG 2003.
+     * @see David Cohen-Steiner and Jean-Marie Morvan. "Restricted Delaunay Triangulations
+     * and Normal Cycle." Proceedings of the 19th Annual Symposium on Computational
+     * Geometry (SoCG), pp. 312–321, 2003. https://doi.org/10.1145/777792.777839
      */
     class NormalCycle {
     public:
@@ -406,7 +407,7 @@ namespace {
      *          by hand may not either. Without that adjacency the estimator accumulates
      *          nothing and the whole field degenerates to zero-length in-plane vectors: the
      *          frames then only publish their normal, which is never what the caller wants
-     *          but is hard to see, hence the warning in create_curvature_directions().
+     *          but is hard to see, hence the warning in compute().
      * @param[in] M a const reference to the mesh
      * @return true if at least one facet corner has an adjacent facet.
      */
@@ -420,212 +421,18 @@ namespace {
         }
         return false;
     }
-}
 
-namespace geolio
-{
-    void FrameField::create_curvature_directions(
-        const GEO::Mesh& mesh,
-        bool volumetric,
-        const double sharp_angle_threshold,
-        const double autoscale
-        ) {
-        assert(std::isfinite(autoscale));
-        assert(autoscale >= 0.0);
-
-        if (mesh.facets.nb() == 0) {
-            LOG::WARN("The mesh has no facet: nothing to do, the frame field is left "
-                      "untouched.");
-            return;
-        }
-
-        assert(mesh.facets.are_simplices());
-
-        if (!facets_are_connected(mesh)) {
-            LOG::WARN("The facets of the mesh are not connected: the dihedral angles are "
-                      "all zero, so the curvature estimate is zero. Call "
-                      "mesh.facets.connect() first.");
-        }
-
-        // Volumetric frames are attached to the cells, so a mesh that has none cannot hold
-        // them. Rather than publish an empty field, fall back to the surface field that the
-        // curvature estimate defines directly.
-        if (volumetric && mesh.cells.nb() == 0) {
-            LOG::WARN("volumetric was requested but the mesh has no cell: building the "
-                      "surface frame field instead.");
-            volumetric = false;
-        }
-        if (volumetric) {
-            // The base class' volumetric mode puts the points of its search structure at
-            // mesh_tet_center() of every cell, which is the centroid of the cell only for a
-            // tetrahedron.
-            assert(mesh.cells.are_simplices());
-        }
-
-        // Step 1: the two principal curvature directions and their magnitudes, one of
-        // each per facet. The curvature is a surface quantity: in volumetric mode these
-        // estimates are what the cells inherit in Step 2.
-        std::vector<double> max_sincos_alpha(2 * mesh.facets.nb(), 0.0);
-        std::vector<double> min_sincos_alpha(2 * mesh.facets.nb(), 0.0);
-        const GEO::vector<bool> locked(mesh.facets.nb());
-        std::vector<double> facet_certainty_max(mesh.facets.nb(), 0.0);
-        std::vector<double> facet_certainty_min(mesh.facets.nb(), 0.0);
-        estimate_min_max_curvature_direction(
-            mesh, max_sincos_alpha, min_sincos_alpha, locked,
-            facet_certainty_max, facet_certainty_min
-        );
-
-        // Step 2: what a cell inherits in volumetric mode, namely the facet whose center is
-        // nearest to the center of the cell, and with it that facet's curvature magnitudes.
-        // The lookup uses the facet centers, as in the base class' extrapolation; the frames
-        // themselves are inherited after they are built, in Step 5.
-        std::vector<GEO::index_t> cell_facet;
-        if (volumetric) {
-            cell_facet = nearest_facet_per_cell(mesh);
-            certainty_max_.resize(mesh.cells.nb());
-            certainty_min_.resize(mesh.cells.nb());
-            for (const GEO::index_t t : mesh.cells) {
-                certainty_max_[t] = facet_certainty_max[cell_facet[t]];
-                certainty_min_[t] = facet_certainty_min[cell_facet[t]];
-            }
-        } else {
-            certainty_max_ = facet_certainty_max;
-            certainty_min_ = facet_certainty_min;
-        }
-
-        // Step 3: the factor that turns the raw magnitudes into the sizes of the frame
-        // vectors. They are curvature measures rather than curvatures - lengths proportional
-        // to the local facet area, see the class documentation - so autoscale fixes the
-        // overall scale of a field that still follows the local sampling density. The
-        // reference is the largest magnitude the field publishes, and certainty_max_ is
-        // indexed like the frames, so autoscale always names the largest size of the field.
-        double reference_magnitude = 0.0;
-        for (const double magnitude : certainty_max_) {
-            reference_magnitude = std::max(reference_magnitude, magnitude);
-        }
-
-        double scale = 1.0;
-        if (reference_magnitude > 0.0 && autoscale > 0.0) {
-            scale = autoscale / reference_magnitude;
-            LOG::DEBUG(
-                "Largest curvature magnitude {}, scaling the frame sizes by {}",
-                reference_magnitude, scale
-            );
-        }
-
-        // Step 4: the base class allocates the frame storage, the centers and the spatial
-        // search, and solves for its own cross field, which Step 5 overwrites. Its members
-        // are private, so running it is the only way to obtain that storage, and it is the
-        // price of keeping the inherited queries consistent with the frames published below
-        // (see the class documentation). In volumetric mode it allocates one frame per cell
-        // and sets the search structure up on the cell centers, which is precisely the
-        // storage the extrapolated field needs.
-        LOG::DEBUG(
-            "Initializing the frame storage and the spatial search with the base class' "
-            "own field, which the curvature directions then replace"
-        );
-        GEO::FrameField::create_from_surface_mesh(mesh, volumetric, sharp_angle_threshold);
-
-        // Step 5: the frames themselves. Writing through frames() needs a const_cast: it
-        // is the only accessor Geogram exposes for its private frames_, and it is well
-        // defined here because this member function is non-const, hence the object is not
-        // const.
-        auto& frames = const_cast<GEO::vector<double>&>(this->frames());
-
-        const auto write_facet_frame = [&](const GEO::index_t f, double* frame) {
-            const MeshFacetBasis basis(mesh, f);
-
-            const double max_angle = atan2(
-                max_sincos_alpha[2 * f + 1],
-                max_sincos_alpha[2 * f]
-            ) / curvature_symd;
-            vec3 U = basis.unproject(vec2(cos(max_angle), sin(max_angle)));
-
-            const vec3 W = normalize(Geom::mesh_facet_normal(mesh, f));
-
-            // The second direction of the frame is the one orthogonal to U in the facet
-            // plane, which is the second principal direction by definition. It is not read
-            // from the tensor's second eigenvector: that vector is only tangential when the
-            // two tangential curvatures are well separated from the eigenvalue the normal
-            // cycle gives the facet normal, and on a developable region (a cylinder, say) or
-            // a nearly flat one it *is* the normal. Projecting it into the facet plane, as
-            // the angle above is computed, then leaves a numerically meaningless vector:
-            // every facet of a cylinder ended up with it parallel to U, i.e. with axis 0 and
-            // axis 1 of the frame drawn on top of each other. The min curvature magnitude is
-            // still the tensor's, and it is what the length of V carries.
-            vec3 V = normalize(cross(W, U));
-
-            U *= scale * facet_certainty_max[f];
-            V *= scale * facet_certainty_min[f];
-
-            frame[0] = U.x;
-            frame[1] = U.y;
-            frame[2] = U.z;
-            frame[3] = V.x;
-            frame[4] = V.y;
-            frame[5] = V.z;
-            frame[6] = W.x;
-            frame[7] = W.y;
-            frame[8] = W.z;
-        };
-
-        if (!volumetric) {
-            assert(frames.size() == 9 * mesh.facets.nb());
-            for (const GEO::index_t f : mesh.facets) {
-                write_facet_frame(f, &frames[9 * f]);
-            }
-            return;
-        }
-
-        assert(frames.size() == 9 * mesh.cells.nb());
-
-        // A facet frame is shared by every cell it is the nearest facet of, so each one is
-        // computed once and then copied to the cells that inherit it.
-        std::vector<double> facet_frames(9 * mesh.facets.nb());
-        for (const GEO::index_t f : mesh.facets) {
-            write_facet_frame(f, &facet_frames[9 * f]);
-        }
-        for (const GEO::index_t t : mesh.cells) {
-            std::copy_n(
-                facet_frames.data() + 9 * cell_facet[t], 9, frames.data() + 9 * t
-            );
-        }
-    }
-
-    void FrameField::compute_anisotropy_matrices(
-        const GEO::Mesh& mesh,
-        const bool volumetric,
-        const double* frames,
-        const double max_aspect,
-        std::vector<double>& matrices
-        ) const {
-        LOG::TRACE("{}({})", __FUNCTION__, max_aspect);
-
-        // A surface field holds one frame per facet, a volumetric one (built by
-        // create_curvature_directions()) one frame per cell.
-        const GEO::index_t nb_elements = volumetric ? mesh.cells.nb() : mesh.facets.nb();
-
-        // The curvature magnitudes give the anisotropy. When the field does not
-        // carry them (a field built by create_from_surface_mesh(), for instance), fall
-        // back to the lengths of the two frame vectors: the anisotropic variant of
-        // compute_principal_curvature_field() sets them to the certainty values
-        // times a single common scale, so their ratio is the same anisotropy. A
-        // field with unit vectors therefore yields the identity, i.e. an isotropic
-        // metric, which is what it says. A volumetric field built by
-        // create_curvature_directions() carries the certainty of the facet each cell
-        // inherits its frame from, so the two variants agree cell by cell.
-        const bool with_certainty = (
-            certainty_max_.size() == nb_elements &&
-            certainty_min_.size() == nb_elements);
-        if (!with_certainty)
-            LOG::WARN("The frame field carries no curvature certainty, deriving the "
-                       "anisotropy from the frame vector lengths");
-
+    /// Use raw curvature measures when available, including the facet inherited by each cell.
+    void write_metrics(
+        const GEO::Mesh& mesh, const bool volumetric, const double* frames,
+        const double max_aspect, double* matrices,
+        const std::span<const double> maximum = {}, const std::span<const double> minimum = {},
+        const std::span<const GEO::index_t> cell_facet = {}) {
+        const auto nb_elements = volumetric ? mesh.cells.nb() : mesh.facets.nb();
+        const bool with_certainty = !maximum.empty();
         const double aspect_span = std::max(1.0, max_aspect) - 1.0;
 
-        matrices.clear();
-        matrices.reserve(9*nb_elements);
-        for (GEO::index_t e = 0; e < nb_elements; ++e) {
+        for (std::size_t e = 0; e < nb_elements; ++e) {
             // Orthonormal frame (U, V, N): U is the max curvature direction, N the
             // third axis. The stored vectors are re-orthonormalized rather than
             // trusted: the field stores them per element and floating point error, or
@@ -666,8 +473,9 @@ namespace geolio
             // 0 where the two curvatures are equal (planar regions and umbilic
             // points carry no direction) and 1 where the smallest one vanishes
             // (developable regions have a well defined direction).
-            const double k0 = std::fabs(with_certainty ? certainty_max_[e] : GEO::length(stored_U));
-            const double k1 = std::fabs(with_certainty ? certainty_min_[e] : GEO::length(stored_V));
+            const auto f = cell_facet.empty() ? e : cell_facet[e];
+            const double k0 = std::fabs(with_certainty ? maximum[f] : GEO::length(stored_U));
+            const double k1 = std::fabs(with_certainty ? minimum[f] : GEO::length(stored_V));
             const double sum = k0 + k1;
             const double relative_anisotropy = (sum > 0) ? (k0 - k1)/sum : 0.0;
 
@@ -683,37 +491,140 @@ namespace geolio
             // M = R diag(w) R^T, R = (U, V, N)
             for (GEO::index_t i = 0; i < 3; ++i) {
                 for (GEO::index_t j = 0; j < 3; ++j) {
-                    matrices.push_back(
+                    matrices[9 * e + 3 * i + j] =
                         w[0]*U[i]*U[j] +
                         w[1]*V[i]*V[j] +
-                        w[2]*N[i]*N[j]);
+                        w[2]*N[i]*N[j];
                 }
             }
         }
     }
 
-    void FrameField::compute_anisotropy_matrices(
-        const GEO::Mesh& mesh,
-        const bool volumetric,
-        const double max_aspect,
-        std::vector<double>& matrices
-        ) const {
-        LOG::TRACE("{}({})", __FUNCTION__, max_aspect);
+}
 
-        const auto& frames = this->frames();
+namespace geolio
+{
+    std::size_t CurvatureFrameField::value_count() const {
+        if (mesh_.facets.nb() == 0)
+            return 0;
+        return std::size_t{9} * (volumetric && mesh_.cells.nb() ? mesh_.cells.nb() : mesh_.facets.nb());
+    }
 
-        // A surface field holds one frame per facet, a volumetric one (built by
-        // create_curvature_directions()) one frame per cell.
-        const GEO::index_t nb_elements = volumetric ? mesh.cells.nb() : mesh.facets.nb();
+    void CurvatureFrameField::compute_anisotropy_matrices(
+        const std::span<const double> frames, const double max_aspect,
+        const std::span<double> matrices) const {
+        const auto count = std::size_t{9} * (volumetric ? mesh_.cells.nb() : mesh_.facets.nb());
+        if (frames.size() != count || matrices.size() != count || !std::isfinite(max_aspect))
+            throw std::invalid_argument("Invalid frame or metric size or nonfinite aspect ratio");
+        write_metrics(mesh_, volumetric, frames.data(), max_aspect, matrices.data());
+    }
 
-        if (frames.size() != 9*nb_elements)
-            throw std::logic_error(
-                "The frame field does not match the mesh ("+
-                std::to_string(frames.size())+" values for "+
-                std::to_string(nb_elements)+" "+(volumetric ? "cells" : "facets")+
-                ", "+std::to_string(9*nb_elements)+" expected), "
-               "re-compute it with create_curvature_directions()");
+    void CurvatureFrameField::compute(
+        double* frames, double* matrices, const double max_aspect) const {
+        const GEO::Mesh& mesh = mesh_;
+        if (!std::isfinite(autoscale) || autoscale < 0 || (matrices && !std::isfinite(max_aspect)))
+            throw std::invalid_argument("Invalid curvature scale or aspect ratio");
+        if (mesh.facets.nb() == 0)
+            return;
+        if (!frames || frames == matrices)
+            throw std::invalid_argument("Curvature frames require a separate output buffer");
+        const bool use_cells = volumetric && mesh.cells.nb() != 0;
+        if (!mesh.facets.are_simplices() || (use_cells && !mesh.cells.are_simplices()))
+            throw std::invalid_argument("Curvature frames require triangles and, in volume mode, tetrahedra");
+        if (volumetric && !use_cells)
+            LOG::WARN("No cells, computing surface curvature frames instead");
 
-        compute_anisotropy_matrices(mesh, volumetric, frames.data(), max_aspect, matrices);
+        if (!facets_are_connected(mesh)) {
+            LOG::WARN("The facets of the mesh are not connected: the dihedral angles are "
+                      "all zero, so the curvature estimate is zero. Call "
+                      "mesh.facets.connect() first.");
+        }
+
+        // Estimate the two principal curvature directions and their magnitudes, one of
+        // each per facet. The curvature is a surface quantity: in volumetric mode these
+        // estimates are what the cells inherit.
+        std::vector<double> max_sincos_alpha(std::size_t{2} * mesh.facets.nb(), 0.0);
+        std::vector<double> min_sincos_alpha(std::size_t{2} * mesh.facets.nb(), 0.0);
+        const GEO::vector<bool> locked(mesh.facets.nb());
+        std::vector<double> facet_certainty_max(mesh.facets.nb(), 0.0);
+        std::vector<double> facet_certainty_min(mesh.facets.nb(), 0.0);
+        estimate_min_max_curvature_direction(
+            mesh, max_sincos_alpha, min_sincos_alpha, locked,
+            facet_certainty_max, facet_certainty_min
+        );
+
+        // Only magnitudes actually published on the requested elements set the scale.
+        std::vector<GEO::index_t> cell_facet;
+        if (use_cells)
+            cell_facet = nearest_facet_per_cell(mesh);
+
+        double reference_magnitude = 0.0;
+        const auto count = use_cells ? mesh.cells.nb() : mesh.facets.nb();
+        for (GEO::index_t e = 0; e < count; ++e) {
+            const auto f = use_cells ? cell_facet[e] : e;
+            reference_magnitude = std::max(reference_magnitude, facet_certainty_max[f]);
+        }
+
+        double scale = 1.0;
+        if (reference_magnitude > 0.0 && autoscale > 0.0) {
+            scale = autoscale / reference_magnitude;
+            LOG::DEBUG(
+                "Largest curvature magnitude {}, scaling the frame sizes by {}",
+                reference_magnitude, scale
+            );
+        }
+
+        const auto write_facet_frame = [&](const GEO::index_t f, double* frame) {
+            const MeshFacetBasis basis(mesh, f);
+
+            const double max_angle = atan2(
+                max_sincos_alpha[2 * f + 1],
+                max_sincos_alpha[2 * f]
+            ) / curvature_symd;
+            vec3 U = basis.unproject(vec2(cos(max_angle), sin(max_angle)));
+
+            const vec3 W = normalize(Geom::mesh_facet_normal(mesh, f));
+
+            // The second direction of the frame is the one orthogonal to U in the facet
+            // plane, which is the second principal direction by definition. It is not read
+            // from the tensor's second eigenvector: that vector is only tangential when the
+            // two tangential curvatures are well separated from the eigenvalue the normal
+            // cycle gives the facet normal, and on a developable region (a cylinder, say) or
+            // a nearly flat one it *is* the normal. Projecting it into the facet plane, as
+            // the angle above is computed, then leaves a numerically meaningless vector:
+            // every facet of a cylinder ended up with it parallel to U, i.e. with axis 0 and
+            // axis 1 of the frame drawn on top of each other. The min curvature magnitude is
+            // still the tensor's, and it is what the length of V carries.
+            vec3 V = normalize(cross(W, U));
+
+            U *= scale * facet_certainty_max[f];
+            V *= scale * facet_certainty_min[f];
+
+            frame[0] = U.x;
+            frame[1] = U.y;
+            frame[2] = U.z;
+            frame[3] = V.x;
+            frame[4] = V.y;
+            frame[5] = V.z;
+            frame[6] = W.x;
+            frame[7] = W.y;
+            frame[8] = W.z;
+        };
+
+        // Compute each facet once, even if multiple cells inherit it.
+        std::vector<double> facet_frames;
+        if (use_cells)
+            facet_frames.resize(std::size_t{9} * mesh.facets.nb());
+        double* surface = use_cells ? facet_frames.data() : frames;
+        for (const GEO::index_t f : mesh.facets)
+            write_facet_frame(f, surface + std::size_t{9} * f);
+        if (use_cells) {
+            for (const GEO::index_t t : mesh.cells)
+                std::copy_n(surface + std::size_t{9} * cell_facet[t], 9, frames + std::size_t{9} * t);
+        }
+
+        if (matrices)
+            write_metrics(mesh, use_cells, frames, max_aspect, matrices,
+                          facet_certainty_max, facet_certainty_min, cell_facet);
     }
 }

@@ -166,6 +166,15 @@ namespace geolio::geobox
                 // there crashes at startup. Refreshing it on each frame makes
                 // it follow window resizes.
                 slider_width_ = ImGui::CalcItemWidth() * 0.75f;
+                if (!references_.empty() && ImGui::CollapsingHeader("References", ImGuiTreeNodeFlags_DefaultOpen)) {
+                    for (const auto& reference : references_) {
+                        ImGui::TextWrapped("%s", reference.citation.c_str());
+                        ImGui::TextLinkOpenURL(reference.label.c_str(), reference.url.c_str());
+                    }
+                    if (!reference_note_.empty())
+                        ImGui::TextWrapped("%s", reference_note_.c_str());
+                    ImGui::Separator();
+                }
                 draw_window_contents();
             }
 
@@ -537,7 +546,18 @@ namespace geolio::geobox
         /** Objects of the GeoBox session; an application may add to them (e.g.
          *  the mesh an operation produced). */
         ApplicationObjects& objects_;
+        /// Describe the operation on hover. Keep citations inside the open window.
         std::string menu_tooltip_;
+
+        /// Optional publications and software sources shown before the input controls.
+        struct Reference {
+            std::string citation;
+            std::string label;
+            std::string url;
+        };
+        std::vector<Reference> references_;
+        std::string reference_note_;
+
         /** Parent sub-menu labels, outermost first (see menu_path()). Never
          *  empty: defaults to {UNGROUPED_APPLICATIONS_MENU_NAME}. */
         std::vector<std::string> menu_path_{UNGROUPED_APPLICATIONS_MENU_NAME};
