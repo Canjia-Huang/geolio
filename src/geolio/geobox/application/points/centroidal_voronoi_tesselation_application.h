@@ -8,7 +8,7 @@
 #include <geolio/geobox/application/base_application.h>
 #include <geolio/common/log.h>
 
-#include "geolio/directional/frame_field.h"
+#include "geolio/directional/curvature_frame_field.h"
 #include "geolio/LpCVT/lp_cvt.h"
 
 namespace geolio::geobox
@@ -200,18 +200,12 @@ namespace geolio::geobox
                     if (directional_object != nullptr &&
                         directional_object->vectors_nb_per_element() == 3 &&
                         directional_object->nb_frames() == nb_elements) {
-                        // The field comes from a .fra file rather than from a
-                        // FrameField, so it carries no curvature certainty: the
-                        // anisotropy is then read from the lengths of the frame
-                        // vectors, which is what the file stores.
-                        const FrameField frame_field;
-                        std::vector<double> matrices;
-                        frame_field.compute_anisotropy_matrices(
-                            base_surface,
-                            volumetric_,
-                            directional_object->frames(),
-                            max_aspect_,
-                            matrices);
+                        // Imported frames encode curvature in the lengths of U and V.
+                        CurvatureFrameField field(base_surface);
+                        field.volumetric = volumetric_;
+                        std::vector<double> matrices(directional_object->vectors().size());
+                        field.compute_anisotropy_matrices(
+                            directional_object->vectors(), max_aspect_, matrices);
                         LpCVT_ptr->set_matrices(matrices);
                     }
                     else {

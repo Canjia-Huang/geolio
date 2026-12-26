@@ -22,6 +22,7 @@
 #include <iostream>
 #include <memory>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <vector>
 #include <geolio/common/log.h>
@@ -416,6 +417,19 @@ namespace geolio::test
         }
 
         EXPECT_FALSE(Contains("log.h:"));
+    }
+
+    /** @brief Fail logs once at the caller and preserves the exception type and message. */
+    TEST(LogCategoryTest, FailPreservesCallSiteAndException) {
+        ClearCapture();
+        const ScopedDefaultLogger logger{"%s:%# %l %v"};
+        const int line = __LINE__ + 2;
+        try {
+            LOG::Fail(std::invalid_argument("invalid {input}"));
+        } catch (const std::invalid_argument &error) {
+            EXPECT_STREQ(error.what(), "invalid {input}");
+        }
+        EXPECT_EQ(CaptureStream().str(), "test_log.cpp:" + std::to_string(line) + " error invalid {input}" + spdlog::details::os::default_eol);
     }
 
     /**

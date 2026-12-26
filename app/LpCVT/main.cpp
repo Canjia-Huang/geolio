@@ -15,7 +15,7 @@
 #include <geolio/common/config.h>
 #include <geolio/common/log.h>
 #include <geolio/common/parse_filepath.h>
-#include <geolio/directional/frame_field.h>
+#include <geolio/directional/curvature_frame_field.h>
 #include <geolio/io/io.h>
 #include <geolio/LpCVT/lp_cvt.h>
 #include <geolio/LpCVT/lp_measure.h>
@@ -283,14 +283,11 @@ int main(int argc, char** argv) {
                 mesh.cells.compute_borders();
             }
 
-            FrameField frame_field;
-            frame_field.create_curvature_directions(mesh, volumetric);
-            const auto& frames = frame_field.frames();
-            assert(frames.size() == 9*(volumetric ? mesh.cells.nb() : mesh.facets.nb()));
-
-            /* One matrix per background element: per facet, or per cell in volume mode */
-            frame_field.compute_anisotropy_matrices(
-                mesh, volumetric, frame_field_anisotropic, matrices);
+            CurvatureFrameField field(mesh);
+            field.volumetric = volumetric;
+            std::vector<double> frames(field.value_count());
+            matrices.resize(frames.size());
+            field.compute(frames.data(), matrices.data(), frame_field_anisotropic);
         }
 
         mesh.show_stats("LpCVT input");

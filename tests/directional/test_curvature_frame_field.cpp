@@ -12,27 +12,31 @@
 #include <geogram/basic/progress.h>
 #include <geogram/mesh/mesh_geometry.h>
 #include <geogram/mesh/mesh_io.h>
-#include <geolio/directional/frame_field.h>
+#include <geolio/directional/curvature_frame_field.h>
 #include <gtest/gtest.h>
+#include <geogram/mesh/mesh_frame_field.h>
 #include "../utils.h"
 #include <geogram/mesh/mesh_tetrahedralize.h>
 #include <geogram/voronoi/CVT.h>
-
-// geolio::FrameField adds one entry point to the inherited ones, and the ways of building a
-// field differ in what they put in the frame vectors and in where they attach them:
-//
-//   create_curvature_directions(M)        curvature directions, one frame per facet, sized
-//   create_curvature_directions(M, true)  the same frames, one per cell, extrapolated
-//   create_from_surface_mesh(M, false)    the inherited cross field, unit vectors
-//
-// The curvature magnitudes are private, so every size checked below is read back from the
-// published frames: with autoscale = 0 the length of U is exactly the magnitude the estimator
-// reported for that facet, and the length of V is the second one.
 
 namespace geolio::test
 {
     namespace
     {
+        /// Allocate caller-owned buffers for the selected output domain.
+        std::vector<double> solve(
+            const GEO::Mesh& mesh, bool volumetric, double autoscale,
+            std::vector<double>* matrices = nullptr, double max_aspect = 1.0) {
+            CurvatureFrameField solver(mesh);
+            solver.volumetric = volumetric;
+            solver.autoscale = autoscale;
+            std::vector<double> frames(solver.value_count());
+            if (matrices)
+                matrices->resize(frames.size());
+            solver.compute(frames.data(), matrices ? matrices->data() : nullptr, max_aspect);
+            return frames;
+        }
+
         /**
          * @brief Extracts one of the three vectors of a frame.
          * @param field the frame field
@@ -40,10 +44,8 @@ namespace geolio::test
          * @param axis 0 for U, 1 for V, 2 for W
          * @return the vector, with the length the field stores.
          */
-        GEO::vec3 frame_vector(const GEO::FrameField& field, const GEO::index_t f, const GEO::index_t axis) {
-            // GEO::FrameField::frames() returns GEO::vector<double>, a std::vector with a
-            // different allocator, so the type has to be deduced rather than spelled out.
-            const auto& frames = field.frames();
+        GEO::vec3 frame_vector(const std::span<const double> field, const GEO::index_t f, const GEO::index_t axis) {
+            const auto frames = field;
             return {frames[9 * f + 3 * axis], frames[9 * f + 3 * axis + 1], frames[9 * f + 3 * axis + 2]};
         }
 
@@ -54,7 +56,7 @@ namespace geolio::test
          * @param axis 0 for U, 1 for V
          * @return the lengths, in facet order.
          */
-        std::vector<double> frame_lengths(const GEO::FrameField& field, const GEO::Mesh& M, const GEO::index_t axis) {
+        std::vector<double> frame_lengths(const std::span<const double> field, const GEO::Mesh& M, const GEO::index_t axis) {
             std::vector<double> lengths;
             for (const auto& f : M.facets) {
                 lengths.push_back(GEO::length(frame_vector(field, f, axis)));
@@ -100,7 +102,7 @@ namespace geolio::test
          * @param field the frame field
          * @param f the facet index
          */
-        void expect_in_facet_plane(const GEO::FrameField& field, const GEO::index_t f) {
+        void expect_in_facet_plane(const std::span<const double> field, const GEO::index_t f) {
             const GEO::vec3 u = frame_vector(field, f, 0);
             const GEO::vec3 v = frame_vector(field, f, 1);
             const GEO::vec3 w = frame_vector(field, f, 2);
@@ -118,12 +120,12 @@ namespace geolio::test
          * @details Only meaningful where both principal curvatures are well conditioned: where
          *          the minimum curvature vanishes the direction of the second curvature line is
          *          not defined by the data, and the projector can return any direction,
-         *          including one parallel to U. See the documentation of geolio::FrameField.
+         *          including one parallel to U. See the documentation of geolio::CurvatureFrameField.
          * @param field the frame field
          * @param f the facet index
          * @param tolerance the bound on |U.V|, i.e. on the cosine of the angle
          */
-        void expect_orthogonal_frame(const GEO::FrameField& field, const GEO::index_t f, const double tolerance) {
+        void expect_orthogonal_frame(const std::span<const double> field, const GEO::index_t f, const double tolerance) {
             expect_in_facet_plane(field, f);
             const GEO::vec3 u = GEO::normalize(frame_vector(field, f, 0));
             const GEO::vec3 v = GEO::normalize(frame_vector(field, f, 1));
@@ -137,8 +139,8 @@ namespace geolio::test
          * @param M the mesh the field was built from
          * @return true if every frame vector has unit length.
          */
-        bool all_frames_are_unit(const GEO::FrameField& field, const GEO::Mesh& M) {
-            if (field.frames().size() != 9 * M.facets.nb()) {
+        bool all_frames_are_unit(const std::span<const double> field, const GEO::Mesh& M) {
+            if (field.size() != 9 * M.facets.nb()) {
                 return false;
             }
             for (const auto& f : M.facets) {
@@ -509,7 +511,7 @@ namespace geolio::test
         }
     }
 
-    class FrameFieldTest : public ::testing::Test {
+    class CurvatureFrameFieldTest : public ::testing::Test {
     protected:
         void SetUp() override {
             ASSERT_TRUE(mesh.load(std::string(TEST_DATA_PATH) + "fandisk.geogram"));
@@ -529,11 +531,10 @@ namespace geolio::test
      * @brief The field carries the curvature directions: W is the facet normal, and both
      *        in-plane vectors lie in the facet plane.
      */
-    TEST_F(FrameFieldTest, directions_are_the_curvature_lines) {
-        FrameField field;
-        field.create_curvature_directions(mesh, false, 45.0, 0.0);
+    TEST_F(CurvatureFrameFieldTest, directions_are_the_curvature_lines) {
+        const auto field = solve(mesh, false, 0.0);
 
-        ASSERT_EQ(field.frames().size(), 9 * mesh.facets.nb());
+        ASSERT_EQ(field.size(), 9 * mesh.facets.nb());
         for (const auto& f : mesh.facets) {
             expect_in_facet_plane(field, f);
 
@@ -549,9 +550,8 @@ namespace geolio::test
      * @brief The published lengths are the curvature magnitudes: non-negative, the larger one
      *        first, W left unit.
      */
-    TEST_F(FrameFieldTest, sizes_are_the_curvature_magnitudes) {
-        FrameField field;
-        field.create_curvature_directions(mesh, false, 45.0, 0.0);
+    TEST_F(CurvatureFrameFieldTest, sizes_are_the_curvature_magnitudes) {
+        const auto field = solve(mesh, false, 0.0);
 
         const std::vector<double> lengths_u = frame_lengths(field, mesh, 0);
         const std::vector<double> lengths_v = frame_lengths(field, mesh, 1);
@@ -575,17 +575,15 @@ namespace geolio::test
      * @brief A positive autoscale divides every size by the largest magnitude of the mesh and
      *        multiplies it by autoscale, so the largest U becomes exactly autoscale.
      */
-    TEST_F(FrameFieldTest, autoscale_normalizes_the_largest_size) {
-        FrameField raw;
-        raw.create_curvature_directions(mesh, false, 45.0, 0.0);
+    TEST_F(CurvatureFrameFieldTest, autoscale_normalizes_the_largest_size) {
+        const auto raw = solve(mesh, false, 0.0);
         const std::vector<double> raw_u = frame_lengths(raw, mesh, 0);
         const std::vector<double> raw_v = frame_lengths(raw, mesh, 1);
         const double max_raw_u = max_of(raw_u);
         ASSERT_GT(max_raw_u, 0.0);
 
         constexpr double autoscale = 2.0;
-        FrameField scaled;
-        scaled.create_curvature_directions(mesh, false, 45.0, autoscale);
+        const auto scaled = solve(mesh, false, autoscale);
         const std::vector<double> scaled_u = frame_lengths(scaled, mesh, 0);
         const std::vector<double> scaled_v = frame_lengths(scaled, mesh, 1);
 
@@ -605,13 +603,12 @@ namespace geolio::test
      *          curvature but a curvature @b measure, proportional to the local facet area, hence
      *          divided by ~4.1 when the sphere is refined by 2 in both directions.
      */
-    TEST_F(FrameFieldTest, sphere_is_the_well_conditioned_case) {
+    TEST_F(CurvatureFrameFieldTest, sphere_is_the_well_conditioned_case) {
         constexpr double radius = 2.0;
 
         GEO::Mesh coarse;
         make_sphere(coarse, radius, 32, 16);
-        FrameField on_coarse;
-        on_coarse.create_curvature_directions(coarse, false, 45.0, 0.0);
+        const auto on_coarse = solve(coarse, false, 0.0);
 
         std::vector<double> measure_ratio_coarse;
         std::vector<double> areas_coarse;
@@ -633,8 +630,7 @@ namespace geolio::test
         // Refined by a factor 2 in both directions: the magnitudes follow the facet area.
         GEO::Mesh fine;
         make_sphere(fine, radius, 64, 32);
-        FrameField on_fine;
-        on_fine.create_curvature_directions(fine, false, 45.0, 0.0);
+        const auto on_fine = solve(fine, false, 0.0);
 
         std::vector<double> measure_ratio_fine;
         std::vector<double> areas_fine;
@@ -657,14 +653,13 @@ namespace geolio::test
      * @brief A flat mesh has no size to preserve: the estimated magnitudes are zero up to the
      *        regularization of the estimator, so the sizes are numerically zero.
      */
-    TEST_F(FrameFieldTest, flat_mesh_has_numerically_zero_sizes) {
+    TEST_F(CurvatureFrameFieldTest, flat_mesh_has_numerically_zero_sizes) {
         GEO::Mesh plane;
         make_plane(plane, 4);
 
-        FrameField field;
-        field.create_curvature_directions(plane, false, 45.0, 0.0);
+        const auto field = solve(plane, false, 0.0);
 
-        ASSERT_EQ(field.frames().size(), 9 * plane.facets.nb());
+        ASSERT_EQ(field.size(), 9 * plane.facets.nb());
         for (const auto& f : plane.facets) {
             // The estimator adds 1e-6 to the diagonal of a zero tensor, so "no curvature" comes
             // back as a magnitude of that order rather than as exactly zero.
@@ -682,17 +677,15 @@ namespace geolio::test
      *          Comparing against a surface field built from the same mesh pins down both the
      *          values and the choice of the source facet.
      */
-    TEST_F(FrameFieldTest, volumetric_frames_are_the_nearest_facet_frames) {
+    TEST_F(CurvatureFrameFieldTest, volumetric_frames_are_the_nearest_facet_frames) {
         GEO::Mesh cube;
         make_tet_cube(cube);
 
-        FrameField surface;
-        surface.create_curvature_directions(cube, false, 45.0, 0.0);
-        ASSERT_EQ(surface.frames().size(), 9 * cube.facets.nb());
+        const auto surface = solve(cube, false, 0.0);
+        ASSERT_EQ(surface.size(), 9 * cube.facets.nb());
 
-        FrameField volume;
-        volume.create_curvature_directions(cube, true, 45.0, 0.0);
-        ASSERT_EQ(volume.frames().size(), 9 * cube.cells.nb());
+        const auto volume = solve(cube, true, 0.0);
+        ASSERT_EQ(volume.size(), 9 * cube.cells.nb());
 
         for (const auto& t : cube.cells) {
             const GEO::vec3 center = GEO::Geom::mesh_cell_center(cube, t);
@@ -716,7 +709,7 @@ namespace geolio::test
                 }
                 bool same = true;
                 for (GEO::index_t c = 0; c < 9; ++c) {
-                    same = same && volume.frames()[9 * t + c] == surface.frames()[9 * f + c];
+                    same = same && volume[9 * t + c] == surface[9 * f + c];
                 }
                 found = found || same;
             }
@@ -725,39 +718,35 @@ namespace geolio::test
         }
     }
 
-    /**
-     * @brief A volumetric field publishes the frame of every cell to the inherited nearest
-     *        frame queries, i.e. the search structure was set up on the cell centers.
-     */
-    TEST_F(FrameFieldTest, volumetric_queries_agree_with_the_cell_frames) {
+    TEST_F(CurvatureFrameFieldTest, repeated_solves_preserve_volume_frames_and_buffer_bounds) {
         GEO::Mesh cube;
         make_tet_cube(cube);
-
-        FrameField field;
-        field.create_curvature_directions(cube, true, 45.0, 1.0);
-
-        ASSERT_EQ(field.frames().size(), 9 * cube.cells.nb());
-        for (const auto& t : cube.cells) {
-            const GEO::vec3 center = GEO::Geom::mesh_cell_center(cube, t);
-            double queried[9];
-            field.get_nearest_frame(center.data(), queried);
-            for (GEO::index_t c = 0; c < 9; ++c) {
-                EXPECT_NEAR(queried[c], field.frames()[9 * t + c], 1e-9);
-            }
-        }
+        CurvatureFrameField solver(cube);
+        solver.volumetric = true;
+        solver.autoscale = 1.0;
+        const auto count = solver.value_count();
+        ASSERT_EQ(count, 9 * cube.cells.nb());
+        std::vector<double> frames(count + 2, -7.0), matrices(count + 2, -7.0);
+        solver.compute(frames.data() + 1, matrices.data() + 1, 3.0);
+        std::vector<double> repeated(count);
+        solver.compute(repeated.data());
+        EXPECT_TRUE(std::equal(repeated.begin(), repeated.end(), frames.begin() + 1));
+        EXPECT_EQ(frames.front(), -7.0);
+        EXPECT_EQ(frames.back(), -7.0);
+        EXPECT_EQ(matrices.front(), -7.0);
+        EXPECT_EQ(matrices.back(), -7.0);
     }
 
     /**
      * @brief autoscale names the largest size the field publishes, which in volumetric mode
      *        is the largest one among the facets the cells inherit from.
      */
-    TEST_F(FrameFieldTest, volumetric_autoscale_normalizes_the_largest_published_size) {
+    TEST_F(CurvatureFrameFieldTest, volumetric_autoscale_normalizes_the_largest_published_size) {
         GEO::Mesh cube;
         make_tet_cube(cube);
 
         constexpr double autoscale = 2.0;
-        FrameField field;
-        field.create_curvature_directions(cube, true, 45.0, autoscale);
+        const auto field = solve(cube, true, autoscale);
 
         double largest = 0.0;
         for (const auto& t : cube.cells) {
@@ -771,23 +760,21 @@ namespace geolio::test
      * @brief A volumetric request on a mesh without any cell falls back to the surface field,
      *        so the object stays usable.
      */
-    TEST_F(FrameFieldTest, volumetric_request_without_cells_builds_the_surface_field) {
+    TEST_F(CurvatureFrameFieldTest, volumetric_request_without_cells_builds_the_surface_field) {
         GEO::Mesh plane;
         make_plane(plane, 2);
 
-        FrameField surface;
-        surface.create_curvature_directions(plane, false, 45.0, 0.0);
-        FrameField fallback;
-        fallback.create_curvature_directions(plane, true, 45.0, 0.0);
+        const auto surface = solve(plane, false, 0.0);
+        std::vector<double> matrices;
+        const auto fallback = solve(plane, true, 0.0, &matrices, 3.0);
 
-        ASSERT_EQ(fallback.frames().size(), 9 * plane.facets.nb());
-        for (GEO::index_t c = 0; c < GEO::index_t(surface.frames().size()); ++c) {
-            EXPECT_NEAR(fallback.frames()[c], surface.frames()[c], 0.0);
+        ASSERT_EQ(fallback.size(), 9 * plane.facets.nb());
+        for (GEO::index_t c = 0; c < GEO::index_t(surface.size()); ++c) {
+            EXPECT_NEAR(fallback[c], surface[c], 0.0);
         }
 
         // The fallback field is a surface one, so the anisotropy matrices are defined for it.
-        std::vector<double> matrices;
-        fallback.compute_anisotropy_matrices(plane, false, 3.0, matrices);
+
         EXPECT_EQ(matrices.size(), 9 * plane.facets.nb());
     }
 
@@ -801,20 +788,16 @@ namespace geolio::test
      *          volumetric_frames_are_the_nearest_facet_frames(); this test does the same for
      *          the matrices.
      */
-    TEST_F(FrameFieldTest, volumetric_anisotropy_matrices_are_the_inherited_facet_matrices) {
+    TEST_F(CurvatureFrameFieldTest, volumetric_anisotropy_matrices_are_the_inherited_facet_matrices) {
         GEO::Mesh cube;
         make_tet_cube(cube);
 
-        FrameField surface;
-        surface.create_curvature_directions(cube, false, 45.0, 1.0);
         std::vector<double> facet_matrices;
-        surface.compute_anisotropy_matrices(cube, false, 3.0, facet_matrices);
+        solve(cube, false, 1.0, &facet_matrices, 3.0);
         ASSERT_EQ(facet_matrices.size(), 9 * cube.facets.nb());
 
-        FrameField volume;
-        volume.create_curvature_directions(cube, true, 45.0, 1.0);
         std::vector<double> cell_matrices;
-        volume.compute_anisotropy_matrices(cube, true, 3.0, cell_matrices);
+        solve(cube, true, 1.0, &cell_matrices, 3.0);
         ASSERT_EQ(cell_matrices.size(), 9 * cube.cells.nb());
 
         for (const auto& t : cube.cells) {
@@ -854,15 +837,12 @@ namespace geolio::test
      *          anisotropy_matrices_are_unit_determinant_metrics(), checking the properties
      *          that do not depend on knowing which facet a cell inherited from.
      */
-    TEST_F(FrameFieldTest, volumetric_anisotropy_matrices_are_unit_determinant_metrics) {
+    TEST_F(CurvatureFrameFieldTest, volumetric_anisotropy_matrices_are_unit_determinant_metrics) {
         GEO::Mesh cube;
         make_tet_cube(cube);
 
-        FrameField field;
-        field.create_curvature_directions(cube, true, 45.0, 1.0);
-
         std::vector<double> matrices;
-        field.compute_anisotropy_matrices(cube, true, 3.0, matrices);
+        const auto field = solve(cube, true, 1.0, &matrices, 3.0);
         ASSERT_EQ(matrices.size(), 9 * cube.cells.nb());
 
         for (const auto& t : cube.cells) {
@@ -894,12 +874,9 @@ namespace geolio::test
      *          the anisotropy never changes the area of a facet - unit determinant, hence no
      *          density bias - and the fact that the third axis is left alone.
      */
-    TEST_F(FrameFieldTest, anisotropy_matrices_are_unit_determinant_metrics) {
-        FrameField field;
-        field.create_curvature_directions(mesh, false, 45.0, 0.0);
-
+    TEST_F(CurvatureFrameFieldTest, anisotropy_matrices_are_unit_determinant_metrics) {
         std::vector<double> matrices;
-        field.compute_anisotropy_matrices(mesh, false, 3.0, matrices);
+        const auto field = solve(mesh, false, 0.0, &matrices, 3.0);
         ASSERT_EQ(matrices.size(), 9 * mesh.facets.nb());
 
         for (const auto& f : mesh.facets) {
@@ -935,17 +912,14 @@ namespace geolio::test
      *          of the two weights reaches @p max_aspect because the smallest curvature
      *          vanishes.
      */
-    TEST_F(FrameFieldTest, metric_is_short_around_a_cylinder_and_long_along_it) {
+    TEST_F(CurvatureFrameFieldTest, metric_is_short_around_a_cylinder_and_long_along_it) {
         constexpr double max_aspect = 4.0;
 
         GEO::Mesh cylinder;
         make_cylinder(cylinder, 1.0, 3.0, 32, 18);
 
-        FrameField field;
-        field.create_curvature_directions(cylinder, false, 45.0, 0.0);
-
         std::vector<double> matrices;
-        field.compute_anisotropy_matrices(cylinder, false, max_aspect, matrices);
+        const auto field = solve(cylinder, false, 0.0, &matrices, max_aspect);
         ASSERT_EQ(matrices.size(), 9 * cylinder.facets.nb());
 
         const GEO::vec3 axis(0.0, 0.0, 1.0);
@@ -992,18 +966,15 @@ namespace geolio::test
      *          and carry the larger size, and the metric must be the stronger of the two
      *          there - cells short along the tube, long around the big circle.
      */
-    TEST_F(FrameFieldTest, torus_prefers_the_tube_direction) {
+    TEST_F(CurvatureFrameFieldTest, torus_prefers_the_tube_direction) {
         constexpr double big_radius = 1.0;
         constexpr double small_radius = 0.35;
 
         GEO::Mesh torus;
         make_torus(torus, big_radius, small_radius, 48, 24, true);
 
-        FrameField field;
-        field.create_curvature_directions(torus, false, 45.0, 0.0);
-
         std::vector<double> matrices;
-        field.compute_anisotropy_matrices(torus, false, 2.0, matrices);
+        const auto field = solve(torus, false, 0.0, &matrices, 2.0);
         ASSERT_EQ(matrices.size(), 9 * torus.facets.nb());
 
         for (const auto& f : torus.facets) {
@@ -1030,15 +1001,12 @@ namespace geolio::test
      * @details Both eigenvalues of the estimator come back as the same regularization of a
      *          zero tensor, so the relative anisotropy is 0 and the metric is isotropic.
      */
-    TEST_F(FrameFieldTest, flat_mesh_gets_the_identity_metric) {
+    TEST_F(CurvatureFrameFieldTest, flat_mesh_gets_the_identity_metric) {
         GEO::Mesh plane;
         make_plane(plane, 4);
 
-        FrameField field;
-        field.create_curvature_directions(plane, false, 45.0, 0.0);
-
         std::vector<double> matrices;
-        field.compute_anisotropy_matrices(plane, false, 4.0, matrices);
+        solve(plane, false, 0.0, &matrices, 4.0);
         ASSERT_EQ(matrices.size(), 9 * plane.facets.nb());
         for (const auto& f : plane.facets) {
             expect_identity(matrices, f, 1e-12);
@@ -1051,18 +1019,15 @@ namespace geolio::test
      * @details The cap is on the ratio of the weights, i.e. on the square of the aspect ratio
      *          of the cells, and it is reached only where the smallest curvature vanishes.
      */
-    TEST_F(FrameFieldTest, max_aspect_caps_the_ratio_of_the_weights) {
+    TEST_F(CurvatureFrameFieldTest, max_aspect_caps_the_ratio_of_the_weights) {
         GEO::Mesh cylinder;
         make_cylinder(cylinder, 1.0, 3.0, 32, 18);
-
-        FrameField field;
-        field.create_curvature_directions(cylinder, false, 45.0, 0.0);
 
         const GEO::vec3 axis(0.0, 0.0, 1.0);
         double previous = 0.0;
         for (const double max_aspect : {1.5, 2.0, 4.0, 8.0}) {
             std::vector<double> matrices;
-            field.compute_anisotropy_matrices(cylinder, false, max_aspect, matrices);
+            solve(cylinder, false, 0.0, &matrices, max_aspect);
             ASSERT_EQ(matrices.size(), 9 * cylinder.facets.nb());
 
             double smallest = std::numeric_limits<double>::max();
@@ -1081,9 +1046,9 @@ namespace geolio::test
 
         // 1 is the isotropic case, and anything below it is treated as 1.
         std::vector<double> unit;
-        field.compute_anisotropy_matrices(cylinder, false, 1.0, unit);
+        solve(cylinder, false, 0.0, &unit, 1.0);
         std::vector<double> below;
-        field.compute_anisotropy_matrices(cylinder, false, 0.25, below);
+        solve(cylinder, false, 0.0, &below, 0.25);
         ASSERT_EQ(unit.size(), below.size());
         for (const auto& f : cylinder.facets) {
             expect_identity(unit, f, 1e-12);
@@ -1097,16 +1062,10 @@ namespace geolio::test
      * @brief The matrices depend on the ratio of the two magnitudes, not on their scale, so
      *        the autoscale of the field does not reach them.
      */
-    TEST_F(FrameFieldTest, anisotropy_matrices_do_not_depend_on_the_autoscale) {
-        FrameField raw;
-        raw.create_curvature_directions(mesh, false, 45.0, 0.0);
-        FrameField scaled;
-        scaled.create_curvature_directions(mesh, false, 45.0, 2.0);
-
-        std::vector<double> from_raw;
-        std::vector<double> from_scaled;
-        raw.compute_anisotropy_matrices(mesh, false, 3.0, from_raw);
-        scaled.compute_anisotropy_matrices(mesh, false, 3.0, from_scaled);
+    TEST_F(CurvatureFrameFieldTest, anisotropy_matrices_do_not_depend_on_the_autoscale) {
+        std::vector<double> from_raw, from_scaled;
+        solve(mesh, false, 0.0, &from_raw, 3.0);
+        solve(mesh, false, 2.0, &from_scaled, 3.0);
 
         ASSERT_EQ(from_raw.size(), from_scaled.size());
         for (std::size_t c = 0; c < from_raw.size(); ++c) {
@@ -1117,69 +1076,49 @@ namespace geolio::test
     /**
      * @brief A field that carries no curvature certainty gets its anisotropy from the lengths
      *        of its own frame vectors.
-     * @details The inherited cross field publishes unit vectors, so it says nothing about any
+     * @details The Geogram cross field publishes unit vectors, so it says nothing about any
      *          anisotropy and the matrices are the identity.
      */
-    TEST_F(FrameFieldTest, field_without_certainty_gets_the_identity_metric) {
-        FrameField field;
-        field.create_from_surface_mesh(mesh, false, 45.0);
+    TEST_F(CurvatureFrameFieldTest, field_without_certainty_gets_the_identity_metric) {
+        GEO::FrameField cross;
+        cross.create_from_surface_mesh(mesh, false, 45.0);
+        const std::span<const double> field(cross.frames().data(), cross.frames().size());
         ASSERT_TRUE(all_frames_are_unit(field, mesh));
 
-        std::vector<double> matrices;
-        field.compute_anisotropy_matrices(mesh, false, 4.0, matrices);
+        std::vector<double> matrices(field.size());
+        CurvatureFrameField(mesh).compute_anisotropy_matrices(field, 4.0, matrices);
         ASSERT_EQ(matrices.size(), 9 * mesh.facets.nb());
         for (const auto& f : mesh.facets) {
             expect_identity(matrices, f, 1e-12);
         }
     }
 
-    /**
-     * @brief The matrices are only defined by a field with exactly one frame per facet.
-     * @details The output is left untouched when the check fails, so a caller can reuse its
-     *          buffer for another attempt.
-     */
-    TEST_F(FrameFieldTest, anisotropy_matrices_require_a_field_for_the_same_mesh) {
-        GEO::Mesh plane;
-        make_plane(plane, 2);
-
-        FrameField field;
-        field.create_curvature_directions(plane, false, 45.0, 0.0);
-
-        std::vector<double> matrices{1.0, 2.0, 3.0};
-        EXPECT_THROW(field.compute_anisotropy_matrices(mesh, false, 3.0, matrices), std::logic_error);
-
-        // A field that was never built has no frame either.
-        EXPECT_THROW(
-            FrameField().compute_anisotropy_matrices(plane, false, 3.0, matrices), std::logic_error
-            );
-        EXPECT_EQ(matrices.size(), 3);
+    TEST_F(CurvatureFrameFieldTest, invalid_buffers_and_scale_leave_output_untouched) {
+        CurvatureFrameField solver(mesh);
+        std::vector<double> frames(solver.value_count(), 7.0);
+        std::vector<double> short_buffer(3, 2.0);
+        EXPECT_THROW(solver.compute(nullptr), std::invalid_argument);
+        EXPECT_THROW(solver.compute(frames.data(), frames.data()), std::invalid_argument);
+        EXPECT_THROW(solver.compute_anisotropy_matrices(short_buffer, 3.0, frames), std::invalid_argument);
+        EXPECT_THROW(solver.compute_anisotropy_matrices(frames, 3.0, short_buffer), std::invalid_argument);
+        solver.autoscale = -1.0;
+        EXPECT_THROW(solver.compute(frames.data()), std::invalid_argument);
+        EXPECT_EQ(frames, std::vector<double>(solver.value_count(), 7.0));
+        EXPECT_EQ(short_buffer, std::vector<double>(3, 2.0));
     }
 
-    /**
-     * @brief The inherited nearest-frame queries answer with the published frames, which is
-     *        what the storage shared with the base class is for.
-     */
-    TEST_F(FrameFieldTest, inherited_queries_agree_with_the_published_frames) {
-        FrameField field;
-        field.create_curvature_directions(mesh, false, 45.0, 1.0);
-
-        for (const auto& f : mesh.facets) {
-            const GEO::vec3 center = GEO::Geom::mesh_facet_center(mesh, f);
-            double queried[9];
-            field.get_nearest_frame(center.data(), queried);
-            for (GEO::index_t c = 0; c < 9; ++c) {
-                EXPECT_NEAR(queried[c], field.frames()[9 * f + c], 1e-9);
-            }
-        }
+    TEST_F(CurvatureFrameFieldTest, empty_mesh_allows_null_output) {
+        GEO::Mesh empty;
+        const CurvatureFrameField solver(empty);
+        EXPECT_EQ(solver.value_count(), 0);
+        EXPECT_NO_THROW(solver.compute(nullptr));
     }
 
     TEST(FrameFieldSurfaceExampleTest, example) {
         GEO::Mesh mesh;
         ASSERT_TRUE(mesh.load(std::string(TEST_DATA_PATH)+"three_holes.geogram"));
 
-        FrameField frame_field;
-        frame_field.create_curvature_directions(mesh, false, 45.0);
-        const auto& frames = frame_field.frames();
+        const auto frames = solve(mesh, false, 0.0);
         ASSERT_EQ(frames.size(), 9*mesh.facets.nb());
 
         /* Append frame field */
@@ -1218,9 +1157,7 @@ namespace geolio::test
         ASSERT_GT(mesh.facets.nb(), 0);
         ASSERT_LT(mesh.facets.nb(), 4 * mesh.cells.nb()) << "the border still contains interior tet faces";
 
-        FrameField frame_field;
-        frame_field.create_curvature_directions(mesh, true, 45.0);
-        const auto& frames = frame_field.frames();
+        const auto frames = solve(mesh, true, 0.0);
         ASSERT_EQ(frames.size(), 9*mesh.cells.nb());
 
         // A field whose in-plane vectors are all zero is the degenerate case this example

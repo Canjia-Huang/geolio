@@ -17,7 +17,7 @@
 #include <geogram/mesh/mesh_repair.h>
 #include <geogram/voronoi/CVT.h>
 #include <geolio/common/Gauss_Legendre_quadrature.h>
-#include <geolio/directional/frame_field.h>
+#include <geolio/directional/curvature_frame_field.h>
 #include <geolio/LpCVT/lp_cvt.h>
 #include <geolio/LpCVT/lp_integration_simplex.h>
 #include <geolio/LpCVT/lp_measure.h>
@@ -1436,14 +1436,10 @@ namespace geolio::test
 
     TEST_F(LpCVTTestExample, example_anisotropic) {
         /* Compute frame field */
-        FrameField frame_field;
-        frame_field.create_curvature_directions(mesh, false, 45.0);
-        const auto& frames = frame_field.frames();
-        ASSERT_EQ(frames.size(), 9*mesh.facets.nb());
-
-        /* Set matrices */
-        std::vector<double> matrices;
-        frame_field.compute_anisotropy_matrices(mesh, false, 3, matrices);
+        const CurvatureFrameField field(mesh);
+        std::vector<double> frames(field.value_count());
+        std::vector<double> matrices(frames.size());
+        field.compute(frames.data(), matrices.data(), 3.0);
         LpCVT->set_matrices(matrices);
 
         compute();

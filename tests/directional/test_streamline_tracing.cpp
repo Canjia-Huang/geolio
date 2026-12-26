@@ -5,12 +5,111 @@
 #include <geogram/voronoi/CVT.h>
 #include <gtest/gtest.h>
 #include <geolio/directional/streamline_tracing.h>
-#include <geolio/directional/frame_field.h>
+#include <geolio/directional/curvature_frame_field.h>
+#include <geolio/directional/sh_frame_field.h>
+#include <geolio/directional/algohex_sh_frame_field.h>
 
 #include "../utils.h"
 
 namespace geolio::test
 {
+    /// Multiple seeds at the same interior point must not all follow the first stored axis.
+    static void check_initial_axes(StreamlineTracer& tracer, const double* axes, GEO::index_t count) {
+        constexpr GEO::index_t seeds = 256;
+        std::vector<double> points(3 * seeds, .2);
+        tracer.set_initial_points(seeds, points.data());
+        tracer.trace(1);
+        const auto& path = tracer.traced_points();
+        ASSERT_EQ(path.size(), 2 * seeds);
+        std::vector<bool> seen(2 * count);
+        for (GEO::index_t i = 0; i < seeds; ++i) {
+            const GEO::vec3 step = path[seeds + i].point - path[i].point;
+            ASSERT_GT(GEO::length(step), 1e-10);
+            bool matched = false;
+            for (GEO::index_t axis = 0; axis < count; ++axis) {
+                const GEO::vec3 direction(axes + 3 * axis);
+                const double cosine = GEO::dot(GEO::normalize(step), GEO::normalize(direction));
+                if (std::abs(cosine) > 1. - 1e-10) {
+                    seen[2 * axis + (cosine < 0.)] = true;
+                    matched = true;
+                }
+            }
+            ASSERT_TRUE(matched);
+        }
+        for (const bool visited : seen)
+            EXPECT_TRUE(visited);
+    }
+
+    TEST(StreamlineInitialDirection, BothSHSolversUseAllCellAxes) {
+        GEO::Mesh mesh;
+        mesh.vertices.create_vertices(4);
+        mesh.vertices.point(0) = GEO::vec3(0, 0, 0);
+        mesh.vertices.point(1) = GEO::vec3(1, 0, 0);
+        mesh.vertices.point(2) = GEO::vec3(0, 1, 0);
+        mesh.vertices.point(3) = GEO::vec3(0, 0, 1);
+        mesh.cells.create_tet(0, 1, 2, 3);
+        mesh.cells.connect();
+        const SphericalHarmonicsFrameField smooth(mesh);
+        const AlgoHexSHFrameField algohex(mesh);
+        const SHFrameFieldBase* solvers[] = {&smooth, &algohex};
+        for (const auto* solver : solvers) {
+            double axes[9];
+            solver->compute_frames(axes);
+            StreamlineVolumetricTracer tracer(mesh);
+            tracer.set_per_cell_directions(3, axes);
+            check_initial_axes(tracer, axes, 3);
+        }
+    }
+
+    TEST(StreamlineInitialDirection, SurfaceUsesBothTangentsAndSkipsNormalAndZero) {
+        GEO::Mesh mesh;
+        mesh.vertices.create_vertices(3);
+        mesh.vertices.point(0) = GEO::vec3(0, 0, 0);
+        mesh.vertices.point(1) = GEO::vec3(1, 0, 0);
+        mesh.vertices.point(2) = GEO::vec3(0, 1, 0);
+        mesh.facets.create_triangle(0, 1, 2);
+        mesh.facets.connect();
+        const double directions[] = {0, 0, 1, 0, 0, 0, 2, 0, 0, 0, .5, 0};
+        StreamlineSurficialTracer tracer(mesh);
+        tracer.set_per_facet_directions(4, directions);
+        check_initial_axes(tracer, directions + 6, 2);
+        tracer.set_per_facet_directions(2, directions + 6);
+        check_initial_axes(tracer, directions + 6, 2);
+    }
+
+    TEST(StreamlineInitialDirection, KeepsHeadingAcrossPermutedSurfaceAxes) {
+        GEO::Mesh mesh;
+        mesh.vertices.create_vertices(4);
+        mesh.vertices.point(0) = GEO::vec3(0, 0, 0);
+        mesh.vertices.point(1) = GEO::vec3(1, 0, 0);
+        mesh.vertices.point(2) = GEO::vec3(0, 1, 0);
+        mesh.vertices.point(3) = GEO::vec3(1, 1, 0);
+        mesh.facets.create_triangle(0, 1, 2);
+        mesh.facets.create_triangle(2, 1, 3);
+        mesh.facets.connect();
+        StreamlineSurficialTracer tracer(mesh);
+        const double axes[] = {1, 0, 0, 0, 1, 0, 0, -1, 0, -1, 0, 0};
+        tracer.set_per_facet_directions(2, axes);
+        constexpr GEO::index_t seeds = 128;
+        std::vector<double> points(3 * seeds, .25);
+        tracer.set_initial_points(seeds, points.data());
+        tracer.trace(1);
+        tracer.trace(1);
+        const auto& path = tracer.traced_points();
+        GEO::index_t crossed = 0;
+        for (GEO::index_t i = 0; i < seeds; ++i) {
+            const auto& middle = path[seeds + i];
+            if (middle.element != 1)
+                continue;
+            ++crossed;
+            const auto first = middle.point - path[i].point;
+            const auto second = path[2 * seeds + i].point - middle.point;
+            ASSERT_GT(GEO::length(second), 1e-10);
+            EXPECT_NEAR(GEO::dot(GEO::normalize(first), GEO::normalize(second)), 1., 1e-12);
+        }
+        EXPECT_GT(crossed, 0);
+    }
+
     class StreamlineTracerTest : public ::testing::Test {
     protected:
         virtual void initialize_points() = 0;
@@ -52,13 +151,11 @@ namespace geolio::test
         }
 
         void initialize_directions() override {
-            FrameField frame_field;
-            frame_field.create_curvature_directions(mesh_, false, 45.0);
-            const auto& frames = frame_field.frames();
-            const GEO::index_t frames_size = 3*N_*mesh_.facets.nb();
-            ASSERT_EQ(frames.size(), frames_size);
-            directions_.resize(frames_size);
-            std::ranges::copy_n(frame_field.frames().data(), frames_size, directions_.data());
+            CurvatureFrameField field(mesh_);
+            field.volumetric = false;
+            ASSERT_EQ(N_, 3);
+            directions_.resize(field.value_count());
+            field.compute(directions_.data());
         }
 
         void initialize_tracer() override {
@@ -104,13 +201,11 @@ namespace geolio::test
         void initialize_directions() override {
             mesh_.cells.compute_borders();
 
-            FrameField frame_field;
-            frame_field.create_curvature_directions(mesh_, true, 45.0);
-            const auto& frames = frame_field.frames();
-            const GEO::index_t frames_size = 3*N_*mesh_.cells.nb();
-            ASSERT_EQ(frames.size(), frames_size);
-            directions_.resize(frames_size);
-            std::ranges::copy_n(frame_field.frames().data(), frames_size, directions_.data());
+            CurvatureFrameField field(mesh_);
+            field.volumetric = true;
+            ASSERT_EQ(N_, 3);
+            directions_.resize(field.value_count());
+            field.compute(directions_.data());
         }
 
         void initialize_tracer() override {

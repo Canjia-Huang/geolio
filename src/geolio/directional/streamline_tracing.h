@@ -81,11 +81,14 @@ namespace geolio
         virtual void initialize_points_locate_element() = 0;
 
         /**
-         * @brief Computes the direction vector at a given mesh vertex.
-         * @param[in] v Index of the mesh vertex to query.
-         * @return Direction vector associated with the vertex.
+         * @brief Pick a random signed axis for the first step of each multi-axis
+         * seed, then follow the axis closest to the incoming motion. Single-vector
+         * fields retain their prescribed orientation.
+         * @param[in] v Seed index.
+         * @param[in] normal Optional unit facet normal for tangent-plane projection.
+         * @return A usable direction or zero if none exists.
          */
-        GEO::vec3 get_point_direction(GEO::index_t v);
+        GEO::vec3 get_point_direction(GEO::index_t v, const GEO::vec3* normal = nullptr);
 
         /**
          * @brief Computes the reference vector the field directions at a traced point are compared to.

@@ -10,7 +10,7 @@
 #include <vector>
 #include <geogram/mesh/mesh.h>
 #include <geogram_gfx/third_party/imgui/imgui.h>
-#include <geolio/directional/frame_field.h>
+#include <geolio/directional/curvature_frame_field.h>
 #include <geolio/geobox/object/directional_object.h>
 #include <geolio/geobox/object/mesh_object.h>
 
@@ -293,7 +293,7 @@ namespace geolio::test
      *        each cell.
      * @details That is the case of a volumetric frame field, which the frame
      *          field application computes with volumetric_ set (see
-     *          FrameFieldApplication::perform()).
+     *          FrameFieldApplicationBase::perform()).
      */
     TEST(DirectionalObjectTest, VisualizesTheFieldOfCells) {
         // Two tetrahedra sharing the (1, 2, 3) face.
@@ -575,10 +575,9 @@ namespace geolio::test
 
         // What it is exposed for: the frames are the ones the frame field
         // algorithms read, one matrix per element.
-        const FrameField no_certainty;
-        std::vector<double> matrices;
-        no_certainty.compute_anisotropy_matrices(
-            source_mesh, false, object.frames(), 2.0, matrices);
+        const CurvatureFrameField field(source_mesh);
+        std::vector<double> matrices(object.vectors().size());
+        field.compute_anisotropy_matrices(object.vectors(), 2.0, matrices);
         ASSERT_EQ(matrices.size(), 9 * source_mesh.facets.nb());
         for (const double coefficient : matrices)
             EXPECT_TRUE(std::isfinite(coefficient));
