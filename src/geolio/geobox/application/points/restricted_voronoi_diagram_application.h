@@ -7,6 +7,7 @@
 #include <geogram/delaunay/periodic_delaunay_3d.h>
 #include <geogram/voronoi/CVT.h>
 #include <geolio/geobox/application/base_application.h>
+#include <geolio/geobox/colormap.h>
 #include <geolio/common/log.h>
 
 namespace geolio::geobox
@@ -118,9 +119,13 @@ namespace geolio::geobox
 
                 const auto RVD_object = std::make_shared<MeshObject>(
                     result_name("RVD", source.name()), "", mesh_out);
-                if (!RVD_object->display_attribute((volumetric_ && !cell_border_only_) ? kCellRegionAttribute : kFacetRegionAttribute))
-                    LOG::WARN("The result RVD mesh has no `{}` attribute to display (something may wrong?).",
-                        (volumetric_ && !cell_border_only_) ? kCellRegionAttribute : kFacetRegionAttribute);
+                const auto region_attribute = (volumetric_ && !cell_border_only_)
+                    ? kCellRegionAttribute : kFacetRegionAttribute;
+                if (RVD_object->display_attribute(region_attribute)) {
+                    RVD_object->set_colormap(RANDOM_COLORMAP_NAME);
+                } else {
+                    LOG::WARN("The result RVD mesh has no `{}` attribute to display.", region_attribute);
+                }
                 objects_.push_back(RVD_object);
             }
             else {

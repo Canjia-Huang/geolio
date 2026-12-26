@@ -8,6 +8,7 @@
 #include <vector>
 #include <geogram/basic/attributes.h>
 #include <geogram/mesh/mesh.h>
+#include <geolio/geobox/application/points/restricted_voronoi_diagram_application.h>
 #include <geolio/geobox/colormap.h>
 #include <geolio/geobox/object/mesh_object.h>
 
@@ -135,6 +136,34 @@ namespace geolio::test
                 std::vector<geobox::ColormapInfo>());
         }
     };
+
+    TEST_F(MeshObjectColormapTest, RestrictedVoronoiRegionsUseRandomColors) {
+        struct TestApplication : geobox::RestrictedVoronoiDiagramApplication {
+            using RestrictedVoronoiDiagramApplication::RestrictedVoronoiDiagramApplication;
+            using RestrictedVoronoiDiagramApplication::perform;
+        };
+
+        GEO::Mesh surface;
+        make_triangle_mesh(surface);
+        geobox::MeshObject source("triangle", "", surface);
+        GEO::Mesh samples;
+        samples.vertices.create_vertex(GEO::vec3(0, 0, 0));
+        samples.vertices.create_vertex(GEO::vec3(1, 0, 0));
+        samples.vertices.create_vertex(GEO::vec3(0, 1, 0));
+        samples.vertices.create_vertex(GEO::vec3(0, 0, 1));
+
+        geobox::ApplicationObjects objects;
+        TestApplication application(objects);
+        application.perform(source, samples);
+
+        ASSERT_EQ(objects.size(), 1u);
+        const auto result = std::dynamic_pointer_cast<geobox::MeshObject>(objects.front());
+        ASSERT_NE(result, nullptr);
+        EXPECT_EQ(result->painting_mode(), geobox::PaintingMode::ATTRIBUTE);
+        EXPECT_EQ(result->displayed_attribute(), "facets.region");
+        EXPECT_EQ(result->colormap_name(), geobox::RANDOM_COLORMAP_NAME);
+        EXPECT_EQ(source.colormap_name(), "viridis");
+    }
 
     TEST_F(MeshObjectColormapTest, SelectsTheColormapByName) {
         GEO::Mesh mesh;
