@@ -48,8 +48,7 @@ namespace geolio::geobox {
             if (draw_directional_selector(selected_field_, [&](const DirectionalObject& field) {
                 return compatible(source->mesh(), field);
             })) message_.clear();
-            if (selected_field_.expired())
-                ImGui::TextWrapped("Select a three-axis frame field attached to the cells of this mesh.");
+            if (selected_field_.expired()) return;
 
             ImGui::InputDouble("Scale", &scale_, 0., 0., "%.8g");
             ImGui::Combo("Constraints", &mode_, "Seamless\0Grid automorphism\0Integer grid map\0");
@@ -64,7 +63,7 @@ namespace geolio::geobox {
             ImGui::TextWrapped("Output: cell_corners.cubecover_uvw (replaced on success).");
             const bool valid = std::isfinite(scale_) && scale_>0;
             if (!valid) ImGui::TextWrapped("Scale must be finite and positive.");
-            ImGui::BeginDisabled(!valid || selected_field_.expired());
+            ImGui::BeginDisabled(!valid);
             if (ImGui::Button("Perform", ImVec2(-1,0))) perform(source);
             ImGui::EndDisabled();
             if (!message_.empty()) ImGui::TextWrapped("%s", message_.c_str());

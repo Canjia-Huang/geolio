@@ -159,7 +159,8 @@ namespace geolio::test
             if (entry.menu_path == std::vector<std::string>{"directional"})
                 names.insert(entry.creator(entry.menu_path, scene)->application_name());
         }
-        for (const auto* name : {"Geogram frame field", "curvature frame field", "SH frame field", "AlgoHex SH frame field", "AlgoHex CubeCover"})
+        for (const auto* name : {"Geogram Frame Field", "Curvature Frame Field", "SH Frame Field", "AlgoHex SH Frame Field",
+                                 "AlgoHex CubeCover", "Streamline Tracing"})
             EXPECT_TRUE(names.contains(name)) << name;
     }
 
@@ -200,8 +201,15 @@ namespace geolio::test
         SmoothPanel smooth(scene);
         FramePanel<geobox::AlgoHexSHFrameFieldApplication> algohex(scene);
         CubeCoverPanel cover(scene);
-        click_perform(cover, 0);
-        EXPECT_TRUE(cover.message_.empty()); // Disabled button never invoked perform().
+        // With no field the selector hint must be the last item, with no controls below.
+        ImGui::NewFrame();
+        ImGui::SetNextWindowSize(ImVec2(480,580));
+        ImGui::Begin(cover.application_name().c_str());
+        cover.slider_width_ = 180;
+        cover.draw_window_contents();
+        EXPECT_EQ(ImGui::GetItemRectSize().x, ImGui::CalcTextSize("No `Field` object available.").x);
+        ImGui::End();
+        ImGui::EndFrame();
         EXPECT_FALSE(source->mesh().cell_corners.attributes().is_defined("cubecover_uvw"));
         click_perform(smooth);
         check_result(scene,source,GEO::MESH_CELLS,true);

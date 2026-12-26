@@ -14,7 +14,7 @@ namespace geolio::geobox
     class MeshRandomSamplingApplication : public BaseApplication {
     public:
         explicit MeshRandomSamplingApplication(ApplicationObjects& objects)
-            : BaseApplication("random sampling", objects)
+            : BaseApplication("Random Sampling", objects)
         {
             menu_tooltip_ = "Random sampling on mesh.";
         }

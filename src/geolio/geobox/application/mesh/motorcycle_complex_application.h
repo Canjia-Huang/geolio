@@ -16,7 +16,7 @@ namespace geolio::geobox
     class MotorcycleComplexApplication : public BaseApplication {
     public:
         explicit MotorcycleComplexApplication(ApplicationObjects& objects)
-            : BaseApplication("motorcycle complex", objects)
+            : BaseApplication("Motorcycle Complex", objects)
         {
             menu_tooltip_ = "Compute the motorcycle graph/complex of a quad/hex mesh.";
         }

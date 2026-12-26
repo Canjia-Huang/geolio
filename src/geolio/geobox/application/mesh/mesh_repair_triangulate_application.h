@@ -13,7 +13,7 @@ namespace geolio::geobox
     class MeshRepairTriangulateApplication : public BaseApplication {
     public:
         explicit MeshRepairTriangulateApplication(std::vector<std::shared_ptr<BaseObject>>& objects)
-            : BaseApplication("triangulate", objects)
+            : BaseApplication("Triangulate", objects)
         {
             menu_tooltip_ = "GEO::mesh_repair(..., GEO::MESH_REPAIR_TRIANGULATE)";
         }

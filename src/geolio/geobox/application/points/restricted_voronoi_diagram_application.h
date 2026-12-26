@@ -14,7 +14,7 @@ namespace geolio::geobox
     class RestrictedVoronoiDiagramApplication : public BaseApplication {
     public:
         explicit RestrictedVoronoiDiagramApplication(ApplicationObjects& objects)
-            : BaseApplication("restricted Voronoi diagram", objects)
+            : BaseApplication("Restricted Voronoi Diagram", objects)
         {
             menu_tooltip_ = "GEO::RestrictedVoronoiDiagram";
         }

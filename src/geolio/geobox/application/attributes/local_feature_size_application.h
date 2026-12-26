@@ -14,7 +14,7 @@ namespace geolio::geobox
     class LocalFeatureSizeApplication : public BaseApplication {
     public:
         explicit LocalFeatureSizeApplication(std::vector<std::shared_ptr<BaseObject>>& objects)
-            : BaseApplication("local feature size", objects)
+            : BaseApplication("Local Feature Size", objects)
         {
             menu_tooltip_ = "GEO::mesh.facets/cells.connect()";
         }

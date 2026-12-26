@@ -14,7 +14,7 @@ namespace geolio::geobox
     class MixedIntegerQuadratulationApplication : public BaseApplication {
     public:
         explicit MixedIntegerQuadratulationApplication(ApplicationObjects& objects)
-            : BaseApplication("mixed integer quadrangulation", objects)
+            : BaseApplication("Mixed Integer Quadrangulation", objects)
         {
             menu_tooltip_ = "Compute a quad-aligned UV parameterization of a triangle mesh.";
             references_ = {

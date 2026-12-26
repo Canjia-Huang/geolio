@@ -8,7 +8,7 @@ namespace geolio::geobox
     class SphericalHarmonicsFrameFieldApplication : public FrameFieldApplicationBase {
     public:
         explicit SphericalHarmonicsFrameFieldApplication(ApplicationObjects& objects)
-            : FrameFieldApplicationBase("SH frame field", objects, Input::Tetrahedra) {
+            : FrameFieldApplicationBase("SH Frame Field", objects, Input::Tetrahedra) {
             menu_tooltip_ = "Generate boundary-aligned frames on a tetrahedral mesh.";
             references_ = {
                 {"Boundary Aligned Smooth 3D Cross-Frame Field\n"

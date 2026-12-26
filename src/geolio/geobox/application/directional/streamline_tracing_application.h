@@ -25,7 +25,7 @@ namespace geolio::geobox
     class StreamlineTracingApplication : public BaseApplication {
     public:
         explicit StreamlineTracingApplication(ApplicationObjects& objects)
-            : BaseApplication("streamline tracing", objects)
+            : BaseApplication("Streamline Tracing", objects)
         {
             menu_tooltip_ = "Trace streamlines of a directional field.";
         }

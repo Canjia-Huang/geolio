@@ -13,7 +13,7 @@ namespace geolio::geobox
     class MeshCleanApplication : public BaseApplication {
     public:
         explicit MeshCleanApplication(ApplicationObjects& objects)
-            : BaseApplication("clean", objects)
+            : BaseApplication("Clean", objects)
         {
             menu_tooltip_ = "Clean mesh elements";
         }

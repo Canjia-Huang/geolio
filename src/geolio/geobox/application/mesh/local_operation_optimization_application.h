@@ -13,7 +13,7 @@ namespace geolio::geobox
     class LocalOperationOptimizationApplication : public BaseApplication {
     public:
         explicit LocalOperationOptimizationApplication(std::vector<std::shared_ptr<BaseObject>>& objects)
-            : BaseApplication("mesh optimization based on local operations", objects)
+            : BaseApplication("Mesh Optimization Based on Local Operations", objects)
         {
             menu_tooltip_ = "Triangular mesh optimization based on local operations.";
         }

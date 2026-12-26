@@ -8,7 +8,7 @@ namespace geolio::geobox
     class CurvatureFrameFieldApplication : public FrameFieldApplicationBase {
     public:
         explicit CurvatureFrameFieldApplication(ApplicationObjects& objects)
-            : FrameFieldApplicationBase("curvature frame field", objects, Input::Surface) {
+            : FrameFieldApplicationBase("Curvature Frame Field", objects, Input::Surface) {
             menu_tooltip_ = "Generate frames weighted by principal curvature magnitudes.";
         }
 
