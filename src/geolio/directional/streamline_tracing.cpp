@@ -4,6 +4,7 @@
 //
 #include "streamline_tracing.h"
 #include <geogram/basic/geometry_nd.h>
+#include <random>
 
 namespace geolio
 {
@@ -90,55 +91,56 @@ namespace geolio
     }
 
     GEO::vec3 StreamlineTracer::get_point_direction(
-        const GEO::index_t v
+        const GEO::index_t v,
+        const GEO::vec3* normal
         ) {
         assert(v < points_nb_);
         assert(N_ > 0);
         assert(mesh_element_direction_.is_bound());
         assert(mesh_element_direction_.dimension() == 3*N_);
 
-        const auto& tp1 = traced_points_[points_nb_*traced_times_ + v];
-
-        const auto& ele = tp1.element;
-        if (ele == GEO::NO_INDEX)
+        const auto& current = traced_points_[points_nb_ * traced_times_ + v];
+        if (current.element == GEO::NO_INDEX)
             return {0, 0, 0};
 
-        const GEO::index_t fd_idx = 3*N_*ele;
+        const double* axes = mesh_element_direction_.data() + std::size_t{3} * N_ * current.element;
+        const bool initial = traced_times_ == 0;
+        GEO::vec3 motion(0, 0, 0);
+        if (!initial && N_ > 1)
+            motion = get_moving_direction(traced_points_[points_nb_ * (traced_times_ - 1) + v], current);
 
-        if (traced_times_ == 0 || N_ == 1) { // Initially, a direction is randomly selected (take the first valid one)
-            for (GEO::index_t n = 0; n < N_; ++n) {
-                if (const GEO::vec3 dir(mesh_element_direction_[fd_idx+3*n], mesh_element_direction_[fd_idx+3*n+1], mesh_element_direction_[fd_idx+3*n+2]);
-                    GEO::length(dir) > 1e-12)
-                    return dir;
-            }
-            return {0, 0, 0}; // a frame made of degenerate vectors, e.g. a field carrying no size
-        }
-
-        /* Find the closet direction */
-        const auto& tp0 = traced_points_[points_nb_*(traced_times_-1) + v];
-        const GEO::vec3 moving_dir = get_moving_direction(tp0, tp1);
-        GEO::vec3 closet_dir;
-        double closet_angle = M_PI;
+        GEO::vec3 selected(0, 0, 0);
+        GEO::index_t valid = 0;
+        double best_alignment = -1.;
         for (GEO::index_t n = 0; n < N_; ++n) {
-            GEO::vec3 dir(mesh_element_direction_[fd_idx+3*n], mesh_element_direction_[fd_idx+3*n+1], mesh_element_direction_[fd_idx+3*n+2]);
-            if (GEO::length(dir) < 1e-12) // degenerate direction, e.g. on a flat facet
+            GEO::vec3 direction(axes + 3 * n);
+            // Project before selection so the surface normal cannot win a draw.
+            if (normal)
+                direction -= GEO::dot(direction, *normal) * *normal;
+            const double length = GEO::length(direction);
+            if (!(length >= 1e-10) || !std::isfinite(length))
                 continue;
+            if (N_ == 1)
+                return direction;
 
-            /* The directions of a frame field are not oriented: a direction and its
-             * opposite describe the same line, and neighbouring facets may well store
-             * them with opposite signs. Compare the lines, then keep the direction that
-             * goes along the motion. */
-            if (GEO::dot(moving_dir, dir) < 0.0)
-                dir = -dir;
-
-            if (const double angle = GEO::Geom::angle(moving_dir, dir);
-                angle < closet_angle
-                ) {
-                closet_dir = dir;
-                closet_angle = angle;
+            if (initial) {
+                // Reservoir sampling gives every usable axis equal probability,
+                // independently of its length, without allocating a candidate list.
+                ++valid;
+                if (valid == 1 || std::uniform_int_distribution<GEO::index_t>(1, valid)(generator) == 1)
+                    selected = direction;
+            } else {
+                // Frame axes may be permuted or reversed between adjacent elements.
+                const double alignment = GEO::dot(motion, direction) / length;
+                if (std::abs(alignment) > best_alignment) {
+                    best_alignment = std::abs(alignment);
+                    selected = alignment < 0 ? -direction : direction;
+                }
             }
         }
-        return closet_dir;
+        if (initial && valid && std::bernoulli_distribution(.5)(generator))
+            return -selected;
+        return selected;
     }
 
     GEO::vec3 StreamlineTracer::get_moving_direction(
@@ -334,8 +336,7 @@ namespace geolio
         assert(loc_f < mesh_.facets.nb());
 
         /* Compute tangential direction */
-        GEO::vec3 d = get_point_direction(v); // before reset next
-        d = d - GEO::dot(d, mesh_f_unit_normal_[loc_f])*mesh_f_unit_normal_[loc_f];
+        GEO::vec3 d = get_point_direction(v, &mesh_f_unit_normal_[loc_f]);
         const double d_norm = GEO::length(d);
         if (d_norm < 1e-10) // cannot find a valid direction!
             return;
