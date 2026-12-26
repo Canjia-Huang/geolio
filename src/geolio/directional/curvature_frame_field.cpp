@@ -83,9 +83,9 @@ namespace {
     /**
      * @brief Estimates the curvature tensor using a set of samples, each sample being a
      *        vector and a dihedral angle.
-     * @details The algorithm is detailed in the following reference: Restricted Delaunay
-     *          Triangulation and Normal Cycle, D. Cohen-Steiner and J.M. Morvan,
-     *          SOCG 2003.
+     * @see David Cohen-Steiner and Jean-Marie Morvan. "Restricted Delaunay Triangulations
+     * and Normal Cycle." Proceedings of the 19th Annual Symposium on Computational
+     * Geometry (SoCG), pp. 312–321, 2003. https://doi.org/10.1145/777792.777839
      */
     class NormalCycle {
     public:

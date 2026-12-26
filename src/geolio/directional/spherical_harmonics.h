@@ -8,6 +8,15 @@
 
 /// Real degree-four spherical harmonics, ordered from m = -4 to 4.
 /// Negative orders use sine and positive orders cosine, without Condon-Shortley phase.
+/// @par References
+/// - Frame representation, Eq. 7. Jin Huang, Yiying Tong, Hongyu Wei and Hujun Bao.
+///   "Boundary Aligned Smooth 3D Cross-Frame Field." ACM Transactions on Graphics
+///   30(6), Article 143, pp. 1–8, 2011. https://doi.org/10.1145/2024156.2024177
+/// - Rotation generators and seeded projection. Nicolas Ray, Dmitry Sokolov and
+///   Bruno Lévy. "Practical 3D Frame Field Generation." ACM Transactions on Graphics
+///   35(6), Article 233, pp. 1–9, 2016. https://doi.org/10.1145/2980179.2982408
+///   See the supplement, Algorithm 4. Here the five seeds are generated analytically
+///   and each update is a single axis-angle rotation.
 namespace geolio::sh4
 {
     /// Real degree-four SH coefficients in order m = -4, ..., 4.

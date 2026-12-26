@@ -33,6 +33,21 @@ namespace geolio::test
         mesh.cells.connect();
     }
 
+    /// The reduced normal equations eliminate three angle variables using (J^T J)^-1.
+    TEST(AlgoHexSH, UnitFrameTangentProjector) {
+        for (const double angle : {0., .48, 1.7}) {
+            const Eigen::Matrix3d rotation =
+                Eigen::AngleAxisd(angle, Eigen::Vector3d(1., 3., 2.).normalized()).toRotationMatrix();
+            const sh4::Coefficients q = sh4::frame(rotation) / std::sqrt(12.);
+            const auto jacobian = sh4::rotation_jacobian(q);
+            EXPECT_LT((jacobian.transpose() * jacobian - (20. / 3.) * Eigen::Matrix3d::Identity()).norm(),
+                      1e-12);
+            const Eigen::Matrix<double, 9, 9> projector = .15 * jacobian * jacobian.transpose();
+            EXPECT_LT((projector * projector - projector).norm(), 1e-12);
+            EXPECT_LT((projector * q).norm(), 1e-12);
+        }
+    }
+
     TEST(AlgoHexSH, RotatedFeaturesAndOutputScale) {
         GEO::Mesh mesh;
         const Eigen::Matrix3d rotation =

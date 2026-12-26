@@ -4,10 +4,28 @@
 namespace geolio
 {
     /**
-     * @brief Vertex-based Ray–Sokolov field following AlgoHex's default initial field pipeline.
-     * @details Automatically detect boundary features. Vertices incident on more than two
-     * sharp edges are unconstrained. Components with no usable directions default to identity.
-     * Uses geolio's SH projector and block CG after eliminating auxiliary variables.
+     * @brief Vertex-based SH frame field adapted from the AlgoHex initialization stage.
+     * @details The linear relaxation uses unique edges and partial direction constraints.
+     * Auxiliary variables are eliminated before block-preconditioned CG. The optional
+     * tangent-space iterations follow AlgoHex. The 2016 example only initializes the
+     * field, counts edges per tetrahedron and takes one boundary normal per vertex.
+     * @warning The mesh is borrowed without AlgoHex's split_for_dof refinement.
+     * Vertices incident on more than two sharp edges are unconstrained. Components
+     * with no usable directions return the identity even on a rotated coarse cube.
+     *
+     * @par References
+     * - Nicolas Ray and Dmitry Sokolov. "On Smooth 3D Frame Field Design."
+     *   arXiv:1507.03351 [cs.GR], 2015. https://arxiv.org/abs/1507.03351
+     * - Nicolas Ray, Dmitry Sokolov and Bruno Lévy. "Practical 3D Frame Field Generation."
+     *   ACM Transactions on Graphics 35(6), Article 233, pp. 1–9, 2016.
+     *   https://doi.org/10.1145/2980179.2982408
+     *   See also the implementation supplement, Algorithms 1–4, and FF.cpp (computeFF).
+     * - AlgoHex, FieldConstraintGenerator and SmoothOctahedralFieldGenerator.
+     *   https://github.com/cgg-bern/AlgoHex/tree/27cd6e7e8557987f4ae79be6e2de1f92e5da9033/src/AlgoHex
+     *   The subsequent meshability repair in Heng Liu and David Bommes,
+     *   "Locally Meshable Frame Fields," ACM Transactions on Graphics 42(4),
+     *   Article 112, pp. 1–20, 2023, is outside this solver.
+     *   https://doi.org/10.1145/3592457
      */
     class AlgoHexSHFrameField : public SHFrameFieldBase {
     public:

@@ -8,7 +8,17 @@
 
 namespace geolio
 {
-    /// @brief Boundary-aligned smooth 3D frames (Huang et al., 2011).
+    /**
+     * @brief Boundary-aligned smooth 3D cross-frame field (Huang et al., 2011).
+     * @par References
+     * - FaceBased follows Jin Huang, Yiying Tong, Hongyu Wei and Hujun Bao.
+     *   "Boundary Aligned Smooth 3D Cross-Frame Field." ACM Transactions on Graphics
+     *   30(6), Article 143, pp. 1–8, 2011. https://doi.org/10.1145/2024156.2024177
+     * - CellBased adapts the cell layout of Jiong Chen's software release
+     *   "3D Cross Field Generation by Jiong CHEN" (README dated 19 July 2017).
+     *   http://www.cad.zju.edu.cn/home/hj/11/SH-cross-frame-1607-JiongCHEN.7z
+     *   Both modes use geolio's SH projection and rotation-increment optimization.
+     */
     class SphericalHarmonicsFrameField : public SHFrameFieldBase {
     public:
         using SHFrameFieldBase::SHFrameFieldBase;
@@ -39,7 +49,6 @@ namespace geolio
         enum class Discretization {
             FaceBased, ///< Shared face barycenters and Crouzeix-Raviart gradients (Huang et al.).
             CellBased  ///< One frame per tetrahedron and weighted neighbor differences (Jiong Chen).
-            ///< http://www.cad.zju.edu.cn/home/hj/11/SH-cross-frame-1607-JiongCHEN.7z.
         };
 
         /// Switching discretization leaves both user-specified weights unchanged.
