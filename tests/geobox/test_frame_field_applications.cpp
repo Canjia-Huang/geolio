@@ -64,6 +64,61 @@ namespace geolio::test
         }
     }
 
+    struct CubeCoverPanel : geobox::CubeCoverApplication {
+        using CubeCoverApplication::CubeCoverApplication;
+        using CubeCoverApplication::accepts;
+        using CubeCoverApplication::draw_window_contents;
+        using CubeCoverApplication::message_;
+        using CubeCoverApplication::mode_;
+        using CubeCoverApplication::perform;
+        using CubeCoverApplication::scale_;
+        using CubeCoverApplication::selected_field_;
+        using CubeCoverApplication::slider_width_;
+        using CubeCoverApplication::use_field_;
+    };
+
+    TEST(FrameFieldApplications, CubeCoverMeshMenuAndSuppliedFrames) {
+        geobox::register_additional_Applications();
+        geobox::ApplicationObjects scene;
+        bool registered = false;
+        for (const auto& entry : geobox::BaseApplicationRegistry::instance().entries())
+            if (entry.menu_path==std::vector<std::string>{"mesh"} &&
+                entry.creator(entry.menu_path,scene)->application_name()=="CubeCover") registered = true;
+        EXPECT_TRUE(registered);
+
+        const auto source = make_frame_source();
+        const auto other = make_frame_source();
+        auto& attributes = source->mesh().cell_corners.attributes();
+        const auto field = std::make_shared<geobox::DirectionalObject>("unit","",3,
+            std::vector<double>{1,0,0,0,1,0,0,0,1,1,0,0,0,1,0,0,0,1});
+        scene = {source,other,field};
+        CubeCoverPanel panel(scene);
+        EXPECT_FALSE(panel.accepts(make_frame_source(true)->mesh()));
+        EXPECT_EQ(panel.mode_,static_cast<int>(CubeCover::Mode::IntegerGridMap));
+        panel.use_field_ = true;
+        panel.selected_field_ = field;
+        ASSERT_TRUE(field->attach_to(other,GEO::MESH_CELLS));
+        panel.perform(source);
+        EXPECT_FALSE(attributes.is_defined("cubecover_uvw"));
+        ASSERT_TRUE(field->attach_to(source,GEO::MESH_CELLS));
+        panel.mode_ = static_cast<int>(CubeCover::Mode::Seamless);
+        panel.scale_ = 2;
+        panel.perform(source);
+        ASSERT_TRUE(GEO::Attribute<double>::is_defined(attributes,"cubecover_uvw",3)) << panel.message_;
+        GEO::Attribute<double> output(attributes,"cubecover_uvw");
+        EXPECT_NEAR(output[3]-output[0],2.,1e-12);
+        EXPECT_NEAR(output[7]-output[1],2.,1e-12);
+        EXPECT_NEAR(output[11]-output[2],2.,1e-12);
+        output.fill(42.);
+        const auto bad = std::make_shared<geobox::DirectionalObject>("bad","",3,std::vector<double>(18));
+        ASSERT_TRUE(bad->attach_to(source,GEO::MESH_CELLS));
+        panel.selected_field_ = bad;
+        panel.perform(source);
+        EXPECT_FALSE(panel.message_.empty());
+        for (GEO::index_t i=0; i<24; ++i) EXPECT_EQ(output[i],42.);
+        EXPECT_EQ(scene.size(),3u);
+    }
+
     TEST(FrameFieldApplications, AlgoHexCubeCoverCellCorners) {
         struct Panel : geobox::AlgoHexCubeCoverApplication {
             using AlgoHexCubeCoverApplication::AlgoHexCubeCoverApplication;
@@ -143,6 +198,12 @@ namespace geolio::test
         click_perform(curvature);
         click_perform(smooth);
         click_perform(algohex);
+        CubeCoverPanel cover(scene);
+        click_perform(cover);
+        check_result(scene,source,GEO::MESH_CELLS,true);
+        EXPECT_TRUE(GEO::Attribute<double>::is_defined(
+            source->mesh().cell_corners.attributes(),"cubecover_uvw",3)) << cover.message_;
+        EXPECT_EQ(source->mesh().cells.tet_adjacent(0,3),GEO::NO_CELL);
         ImGui::DestroyContext();
     }
 

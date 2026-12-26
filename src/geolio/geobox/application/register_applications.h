@@ -7,6 +7,7 @@
 #include "application_registry.h"
 #include "attributes/local_feature_size_application.h"
 #include "mesh/local_operation_optimization_application.h"
+#include "mesh/cubecover_application.h"
 #include "mesh/mesh_clean_application.h"
 #include "mesh/mesh_compute_border_application.h"
 #include "mesh/mesh_connect_application.h"
@@ -75,6 +76,7 @@ namespace geolio::geobox
         geolio_register_BaseApplication_creator(MeshRepairColocateApplication,           "mesh", "repair");
         geolio_register_BaseApplication_creator(MeshRepairTriangulateApplication,        "mesh", "repair");
         geolio_register_BaseApplication_creator(MeshRandomSamplingApplication,           "mesh");
+        geolio_register_BaseApplication_creator(CubeCoverApplication,                   "mesh");
         geolio_register_BaseApplication_creator(MotorcycleComplexApplication,            "mesh");
     }
 }
