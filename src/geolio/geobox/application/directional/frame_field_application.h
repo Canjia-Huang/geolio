@@ -8,7 +8,8 @@
 #include <geolio/geobox/object/directional_object.h>
 #include <geolio/geobox/object/mesh_object.h>
 #include <geolio/common/log.h>
-#include <geolio/directional/frame_field.h>
+#include <geolio/directional/curvature_frame_field.h>
+#include <geogram/mesh/mesh_frame_field.h>
 
 namespace geolio::geobox
 {
@@ -75,9 +76,8 @@ namespace geolio::geobox
                     }
                 }
 
-                ImGui::Separator();
-
-                {
+                if (!curvature_weighted_) {
+                    ImGui::Separator();
                     ImGui::SetNextItemWidth(slider_width_);
                     ImGui::SliderFloat("Sharp angle", &sharp_angle_threshold_, 0, 180, "%.1f");
                 }
@@ -135,17 +135,19 @@ namespace geolio::geobox
                 return;
             }
 
-            FrameField frame_field;
-            if (curvature_weighted_)
-                frame_field.create_curvature_directions(*surface, volumetric_, sharp_angle_threshold_, autoscale_);
-            else
-                frame_field.create_from_surface_mesh(*surface, volumetric_, sharp_angle_threshold_);
-
-            /* Build directional object */
-
-            // A frame field holds three orthogonal directions per element.
             constexpr GEO::index_t NB_VECTORS_PER_ELEMENT = 3;
-            const std::vector<double> vectors(frame_field.frames().begin(), frame_field.frames().end());
+            std::vector<double> vectors;
+            if (curvature_weighted_) {
+                CurvatureFrameField field(*surface);
+                field.volumetric = volumetric_;
+                field.autoscale = autoscale_;
+                vectors.resize(field.value_count());
+                field.compute(vectors.data());
+            } else {
+                GEO::FrameField field;
+                field.create_from_surface_mesh(*surface, volumetric_, sharp_angle_threshold_);
+                vectors.assign(field.frames().begin(), field.frames().end());
+            }
 
             // One frame per element: anything else would make the object read
             // the vectors of another element, or past the end of the array.

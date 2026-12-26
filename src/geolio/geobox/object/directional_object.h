@@ -215,7 +215,7 @@ namespace geolio::geobox
          *        algorithms read.
          * @details The same data as vectors(), handed out as one contiguous
          *          array for the callers that take a raw pointer, e.g.
-         *          geolio::FrameField::compute_anisotropy_matrices(): 3
+         *          geolio::CurvatureFrameField::compute_anisotropy_matrices(): 3
          *          coordinates per vector, vectors_nb_per_element() vectors per
          *          frame, in element order, i.e. ``3 * N * nb_frames()``
          *          doubles. The frames of element @c e start at @c 9*e for a

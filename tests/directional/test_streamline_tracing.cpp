@@ -5,7 +5,7 @@
 #include <geogram/voronoi/CVT.h>
 #include <gtest/gtest.h>
 #include <geolio/directional/streamline_tracing.h>
-#include <geolio/directional/frame_field.h>
+#include <geolio/directional/curvature_frame_field.h>
 
 #include "../utils.h"
 
@@ -52,13 +52,11 @@ namespace geolio::test
         }
 
         void initialize_directions() override {
-            FrameField frame_field;
-            frame_field.create_curvature_directions(mesh_, false, 45.0);
-            const auto& frames = frame_field.frames();
-            const GEO::index_t frames_size = 3*N_*mesh_.facets.nb();
-            ASSERT_EQ(frames.size(), frames_size);
-            directions_.resize(frames_size);
-            std::ranges::copy_n(frame_field.frames().data(), frames_size, directions_.data());
+            CurvatureFrameField field(mesh_);
+            field.volumetric = false;
+            ASSERT_EQ(N_, 3);
+            directions_.resize(field.value_count());
+            field.compute(directions_.data());
         }
 
         void initialize_tracer() override {
@@ -104,13 +102,11 @@ namespace geolio::test
         void initialize_directions() override {
             mesh_.cells.compute_borders();
 
-            FrameField frame_field;
-            frame_field.create_curvature_directions(mesh_, true, 45.0);
-            const auto& frames = frame_field.frames();
-            const GEO::index_t frames_size = 3*N_*mesh_.cells.nb();
-            ASSERT_EQ(frames.size(), frames_size);
-            directions_.resize(frames_size);
-            std::ranges::copy_n(frame_field.frames().data(), frames_size, directions_.data());
+            CurvatureFrameField field(mesh_);
+            field.volumetric = true;
+            ASSERT_EQ(N_, 3);
+            directions_.resize(field.value_count());
+            field.compute(directions_.data());
         }
 
         void initialize_tracer() override {
