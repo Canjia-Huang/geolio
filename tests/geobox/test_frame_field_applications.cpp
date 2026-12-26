@@ -72,7 +72,7 @@ namespace geolio::test
             if (entry.menu_path == std::vector<std::string>{"directional"})
                 names.insert(entry.creator(entry.menu_path, scene)->application_name());
         }
-        for (const auto* name : {"frame field", "curvature frame field", "SH frame field", "AlgoHex SH frame field"})
+        for (const auto* name : {"Geogram frame field", "curvature frame field", "SH frame field", "AlgoHex SH frame field"})
             EXPECT_TRUE(names.contains(name)) << name;
     }
 

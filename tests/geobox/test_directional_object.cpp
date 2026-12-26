@@ -293,7 +293,7 @@ namespace geolio::test
      *        each cell.
      * @details That is the case of a volumetric frame field, which the frame
      *          field application computes with volumetric_ set (see
-     *          FrameFieldApplication::perform()).
+     *          FrameFieldApplicationBase::perform()).
      */
     TEST(DirectionalObjectTest, VisualizesTheFieldOfCells) {
         // Two tetrahedra sharing the (1, 2, 3) face.

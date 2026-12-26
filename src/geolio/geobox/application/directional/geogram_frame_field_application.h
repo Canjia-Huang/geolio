@@ -9,10 +9,10 @@
 namespace geolio::geobox
 {
     /// Geogram's unweighted surface frame field and its nearest-facet extension.
-    class FrameFieldApplication : public FrameFieldApplicationBase {
+    class GeogramFrameFieldApplication : public FrameFieldApplicationBase {
     public:
-        explicit FrameFieldApplication(ApplicationObjects& objects)
-            : FrameFieldApplicationBase("frame field", objects, Input::Surface) {
+        explicit GeogramFrameFieldApplication(ApplicationObjects& objects)
+            : FrameFieldApplicationBase("Geogram frame field", objects, Input::Surface) {
             menu_tooltip_ = "Generate a Geogram frame field from surface triangles.";
         }
 
