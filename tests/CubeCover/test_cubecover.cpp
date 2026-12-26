@@ -3,6 +3,7 @@
 // Copyright (c) 2026 Graphics@XMU (https://graphics.xmu.edu.cn). All rights reserved.
 //
 #include <geolio/CubeCover/cubecover.h>
+#include <geolio/CubeCover/algohex_cubecover.h>
 #include <geolio/CubeCover/scof_cubecover.h>
 #include <geolio/common/octahedral_rotations.h>
 #include <gtest/gtest.h>
@@ -112,6 +113,106 @@ namespace geolio::test {
             throw std::logic_error("Missing vertex");
         }
     };
+
+    TEST_F(CubeCoverTest, AlgoHexFrameFitThroughBase) {
+        for (const GEO::vec3& p : {GEO::vec3(0,0,0),GEO::vec3(1,0,0),GEO::vec3(0,1,0),GEO::vec3(0,0,1),GEO::vec3(0,0,-3)})
+            mesh.vertices.create_vertex(p);
+        mesh.cells.create_tet(0,1,2,3);
+        mesh.cells.create_tet(0,2,1,4);
+        setup();
+        solver = std::make_unique<geolio::AlgoHexCubeCover>(mesh,out);
+        frames[9] = 3;
+        run();
+        // V1=1/6,V2=1/2. Minimize (s-1)^2/6+(s/3-1)^2/2, giving 3/2
+        // instead of the original CubeCover slope 5/2. Remove chart origins.
+        double sum_squared = 0, maximum = 0;
+        for (const auto t : mesh.cells)
+            for (GEO::index_t i=0; i<4; ++i) {
+                const auto v = mesh.cells.vertex(t,i);
+                GEO::vec3 expected = mesh.vertices.point(v);
+                expected.x *= 1.5;
+                const double error = GEO::length(uv(t,v)-uv(t,0)-expected);
+                sum_squared += error*error;
+                maximum = std::max(maximum,error);
+            }
+        // Small double-precision system with coordinates bounded by three.
+        EXPECT_LT(maximum,1e-12);
+        EXPECT_LT(std::sqrt(sum_squared/8),1e-12);
+    }
+
+    TEST_F(CubeCoverTest, AlgoHexSizingAndIntegerModes) {
+        cube();
+        geolio::AlgoHexCubeCover field(mesh,out);
+        EXPECT_EQ(field.mode,geolio::CubeCover::Mode::Seamless);
+        field.target_hex_cells = 8;
+        field.edge_valences = {{0,7,4},{0,1,1}};
+        for (auto mode : {geolio::CubeCover::Mode::Seamless,geolio::CubeCover::Mode::GridAutomorphism,
+                          geolio::CubeCover::Mode::IntegerGridMap}) {
+            field.mode = mode;
+            field.solve(frames);
+            EXPECT_NEAR(field.min_jacobian_determinant(),8,1e-10);
+            EXPECT_EQ(field.count_flipped_tets(true),0u);
+        }
+        field.integer_solver = geolio::CubeCover::IntegerSolver::EigenDirectRounding;
+        field.solve(frames);
+        EXPECT_NEAR(field.min_jacobian_determinant(),8,1e-10);
+    }
+
+    TEST_F(CubeCoverTest, AlgoHexInversionRepair) {
+        for (const GEO::vec3& p : {GEO::vec3(0,0,0),GEO::vec3(1,0,0),GEO::vec3(0,1,0),GEO::vec3(0,0,1),GEO::vec3(0,0,-1)})
+            mesh.vertices.create_vertex(p);
+        mesh.cells.create_tet(0,1,2,3);
+        mesh.cells.create_tet(0,2,1,4);
+        setup();
+        frames = {1,0,-6, 0,1,0, 0,0,1, 1,0,1, 0,1,0, -6,0,-5};
+        geolio::AlgoHexCubeCover field(mesh,out);
+        field.repair_iterations = 0;
+        field.solve(frames);
+        EXPECT_LT(field.min_jacobian_determinant(),0);
+        field.repair_iterations = 30;
+        field.solve(frames);
+        EXPECT_TRUE(field.is_locally_injective());
+        field.max_stiffening_iters = 3;
+        field.solve(frames);
+        EXPECT_TRUE(field.is_locally_injective());
+    }
+
+    TEST_F(CubeCoverTest, AlgoHexRejectsInvalidInputsBeforePublishing) {
+        tet();
+        geolio::AlgoHexCubeCover field(mesh,out);
+        out.fill(42);
+        field.target_hex_cells = 0;
+        EXPECT_THROW(field.solve(frames),std::invalid_argument);
+        field.target_hex_cells.reset();
+        field.edge_valences = {{0,1,1},{1,0,1}};
+        EXPECT_THROW(field.solve(frames),std::invalid_argument);
+        field.edge_valences = {{0,4,1}};
+        EXPECT_THROW(field.solve(frames),std::invalid_argument);
+        field.edge_valences.clear();
+        field.quantization_paths.push_back({0,1,{},{1,0,0}});
+        EXPECT_THROW(field.solve(frames),std::logic_error);
+        field.quantization_paths.clear();
+        field.stiffening_weight = std::numeric_limits<double>::quiet_NaN();
+        EXPECT_THROW(field.solve(frames),std::invalid_argument);
+        for (GEO::index_t i=0; i<12; ++i) EXPECT_EQ(out[i],42);
+    }
+
+    TEST_F(CubeCoverTest, AlgoHexChecksSuppliedBoundaryValence) {
+        cube();
+        geolio::AlgoHexCubeCover field(mesh,out);
+        field.repair_iterations = 0;
+        const auto capture = std::make_shared<spdlog::sinks::ringbuffer_sink_mt>(8);
+        auto& sinks = spdlog::default_logger()->sinks();
+        sinks.push_back(capture);
+        field.edge_valences = {{0,1,1}};
+        EXPECT_NO_THROW(field.solve(frames));
+        field.edge_valences = {{0,1,2}};
+        EXPECT_NO_THROW(field.solve(frames));
+        sinks.pop_back();
+        const auto messages = capture->last_formatted();
+        ASSERT_EQ(messages.size(),1u);
+        EXPECT_NE(messages.front().find("1 inconsistent edge"),std::string::npos);
+    }
 
     TEST_F(CubeCoverTest, UnitCube) {
         cube();

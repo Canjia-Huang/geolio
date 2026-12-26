@@ -64,6 +64,34 @@ namespace geolio::test
         }
     }
 
+    TEST(FrameFieldApplications, AlgoHexCubeCoverCellCorners) {
+        struct Panel : geobox::AlgoHexCubeCoverApplication {
+            using AlgoHexCubeCoverApplication::AlgoHexCubeCoverApplication;
+            using AlgoHexCubeCoverApplication::perform;
+            using AlgoHexCubeCoverApplication::scale_;
+            using AlgoHexCubeCoverApplication::message_;
+        };
+        geobox::ApplicationObjects scene;
+        const auto source = make_frame_source();
+        Panel panel(scene);
+        auto& attributes = source->mesh().cell_corners.attributes();
+        geobox::DirectionalObject bad("zero","",3,std::vector<double>(18,0));
+        ASSERT_TRUE(bad.attach_to(source,GEO::MESH_CELLS));
+        panel.perform(bad);
+        EXPECT_FALSE(attributes.is_defined("algohex_uvw"));
+        EXPECT_FALSE(panel.message_.empty());
+        geobox::DirectionalObject good("unit","",3,{1,0,0,0,1,0,0,0,1,1,0,0,0,1,0,0,0,1});
+        ASSERT_TRUE(good.attach_to(source,GEO::MESH_CELLS));
+        panel.scale_ = 2;
+        panel.perform(good);
+        ASSERT_TRUE(GEO::Attribute<double>::is_defined(attributes,"algohex_uvw",3)) << panel.message_;
+        GEO::Attribute<double> uvw(attributes,"algohex_uvw");
+        EXPECT_NEAR(uvw[3]-uvw[0],2,1e-10);
+        const double saved = uvw[3];
+        panel.perform(bad);
+        EXPECT_EQ(uvw[3],saved);
+    }
+
     TEST(FrameFieldApplications, RegisteredInDirectionalMenu) {
         geobox::register_additional_Applications();
         geobox::ApplicationObjects scene;
@@ -72,7 +100,7 @@ namespace geolio::test
             if (entry.menu_path == std::vector<std::string>{"directional"})
                 names.insert(entry.creator(entry.menu_path, scene)->application_name());
         }
-        for (const auto* name : {"Geogram frame field", "curvature frame field", "SH frame field", "AlgoHex SH frame field"})
+        for (const auto* name : {"Geogram frame field", "curvature frame field", "SH frame field", "AlgoHex SH frame field", "AlgoHex CubeCover"})
             EXPECT_TRUE(names.contains(name)) << name;
     }
 

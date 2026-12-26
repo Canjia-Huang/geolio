@@ -4,7 +4,7 @@ endif()
 set(MODULE_TARGET ${PROJECT_NAME}_geobox)
 
 geolio_add_module(geobox
-        DEPENDS common directional io LpCVT motorcycle local_operation_optimization
+        DEPENDS common CubeCover directional io LpCVT motorcycle local_operation_optimization
 )
 
 # The MIQ application is registered only when MIQ itself is built.  Linking the

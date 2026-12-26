@@ -208,6 +208,15 @@ namespace geolio
          */
         [[nodiscard]] virtual FacetConstraints facet_constraints() const { return {}; }
 
+        struct Problem;
+
+        /// Solve in reduced coordinates. Write the full corner and gap vector to result.
+        /// The caller checks equality and integer residuals before publishing UVW.
+        virtual void fit(const Problem& problem, std::span<double> result) const;
+
+        /// Request the regular edge list only when a variant checks edge angles.
+        [[nodiscard]] virtual bool needs_edge_valences() const noexcept { return false; }
+
         /// Borrowed tetrahedral domain.
         const GEO::Mesh& mesh_;
 

@@ -19,6 +19,7 @@
 #include "directional/geogram_frame_field_application.h"
 #include "directional/curvature_frame_field_application.h"
 #include "directional/sh_frame_field_application.h"
+#include "directional/algohex_cubecover_application.h"
 #include "directional/algohex_sh_frame_field_application.h"
 #include "directional/streamline_tracing_application.h"
 #include "attributes/attribute_manager_application.h"
@@ -60,6 +61,7 @@ namespace geolio::geobox
         geolio_register_BaseApplication_creator(CurvatureFrameFieldApplication,          "directional");
         geolio_register_BaseApplication_creator(SphericalHarmonicsFrameFieldApplication, "directional");
         geolio_register_BaseApplication_creator(AlgoHexSHFrameFieldApplication,          "directional");
+        geolio_register_BaseApplication_creator(AlgoHexCubeCoverApplication,            "directional");
         geolio_register_BaseApplication_creator(StreamlineTracingApplication,            "directional");
         geolio_register_BaseApplication_creator(CentroidalVoronoiTesselationApplication, "points");
         geolio_register_BaseApplication_creator(RestrictedVoronoiDiagramApplication,     "points");

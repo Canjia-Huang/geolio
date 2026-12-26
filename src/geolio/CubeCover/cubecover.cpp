@@ -2,7 +2,7 @@
 // Created by huangcanjia <huangcanjia0214@gmail.com> on 2026/12/24.
 // Copyright (c) 2026 Graphics@XMU (https://graphics.xmu.edu.cn). All rights reserved.
 //
-#include "cubecover.h"
+#include "cubecover_problem.h"
 #include <geolio/common/log.h>
 #include <geolio/common/octahedral_rotations.h>
 #include <Eigen/Dense>
@@ -103,13 +103,6 @@ namespace geolio {
             [[nodiscard]] constexpr GEO::index_t other(const GEO::index_t cell) const noexcept {
                 return a/4 == cell ? b/4 : a/4;
             }
-        };
-
-        /// Target frame, barycentric gradients and unsigned volume for one tetrahedron.
-        struct Tet {
-            Eigen::Matrix3d frame;
-            Eigen::Matrix<double,3,4> grad;
-            double volume;
         };
 
         /**
@@ -477,7 +470,7 @@ namespace geolio {
             return 12*t+3*i+k;
         };
 
-        std::vector<Tet> tets(n);
+        std::vector<Problem::Tet> tets(n);
         std::map<std::array<GEO::index_t, 3>,Face> faces;
         std::map<std::array<GEO::index_t, 2>,std::vector<GEO::index_t>> stars;
         double volume = 0;
@@ -562,6 +555,9 @@ namespace geolio {
             }
         }
 
+        std::vector<std::array<GEO::index_t,2>> regular_edges;
+        GEO::index_t singular_edges = 0;
+        const bool collect_edges = needs_edge_valences();
         // Walk each edge link once. A path is a boundary link, a cycle carries
         // the holonomy of Eq. (5). Transport its fixed axis to each local chart.
         for (const auto& [edge,star] : stars) {
@@ -592,7 +588,18 @@ namespace geolio {
             }
 
             require(transport.size()==star.size(),"Disconnected edge link");
-            if (loop==Eigen::Matrix3d::Identity()) continue;
+            if (loop==Eigen::Matrix3d::Identity()) {
+                if (collect_edges && star.size()>=3) {
+                    // A closed link has exactly two neighbors per incident tet.
+                    GEO::index_t degree_sum = 0;
+                    for (const auto t : star)
+                        for (const auto* f : adj[t])
+                            if (contains(f->other(t))) ++degree_sum;
+                    if (degree_sum==2*star.size()) regular_edges.push_back(edge);
+                }
+                continue;
+            }
+            ++singular_edges;
             GEO::index_t axis = 0;
             while (axis<3 && loop(axis,axis)!=1) ++axis;
             require(axis<3,"Singular edge has no fixed coordinate axis");
@@ -656,66 +663,14 @@ namespace geolio {
         std::vector<GEO::index_t> free;
         const Eigen::SparseMatrix<double> p = reduction(constraints,priority,free);
 
-        std::vector<Eigen::Triplet<double>> entries;
-        Eigen::VectorXd g(9*n);
-        for (GEO::index_t t=0; t<n; ++t) {
-            // Eq. (8) integrates a constant squared residual on each tet.
-            // Normalizing by total volume leaves the minimizer unchanged.
-            const double weight = std::sqrt(tets[t].volume/volume);
-            for (GEO::index_t k=0; k<3; ++k) for (GEO::index_t j=0; j<3; ++j) {
-                const GEO::index_t row = 9*t+3*k+j;
-                g[row] = weight*scale*tets[t].frame(k,j);
-                for (GEO::index_t i=0; i<4; ++i)
-                    entries.emplace_back(row,12*t+3*i+k,weight*tets[t].grad(j,i));
-            }
-        }
-        if (!g.allFinite()) LOG::Fail(std::runtime_error("Nonfinite CubeCover target"));
-
-        Eigen::SparseMatrix<double> d(9*n,priority.size());
-        d.setFromTriplets(entries.begin(),entries.end());
-
-        // Eq. (10) restricted to x = P*y with C*P = 0 avoids Lagrange multipliers.
-        const Eigen::SparseMatrix<double> reduced = d*p;
-        const Eigen::SparseMatrix<double> normal = reduced.transpose()*reduced;
-        const Eigen::VectorXd rhs = reduced.transpose()*g;
-        Eigen::VectorXd y = solve_normal_equations(normal,rhs);
-
         std::vector<GEO::index_t> integers;
         if (integer_transitions) {
             for (GEO::index_t i=0; i<free.size(); ++i)
                 if (priority[free[i]]) integers.push_back(i);
         }
 
-        if (!integers.empty()) {
-            switch (integer_solver) {
-#if defined(GEOLIO_ENABLE_COMISO) && GEOLIO_ENABLE_COMISO
-            case IntegerSolver::CoMISo:
-                round_with_comiso(normal,rhs,integers,y);
-                break;
-#endif
-            case IntegerSolver::EigenDirectRounding: {
-                for (const GEO::index_t i : integers) y[i] = std::round(y[i]);
-                if (integers.size()==free.size()) break;
-
-                std::vector<GEO::index_t> continuous;
-                for (GEO::index_t i=0; i<free.size(); ++i)
-                    if (!priority[free[i]]) continuous.push_back(i);
-                Eigen::SparseMatrix<double> sub(g.size(),continuous.size());
-                for (GEO::index_t j=0; j<continuous.size(); ++j) {
-                    sub.col(j) = reduced.col(continuous[j]);
-                    y[continuous[j]] = 0;
-                }
-
-                const Eigen::VectorXd z = solve_normal_equations(sub.transpose()*sub,sub.transpose()*(g-reduced*y));
-                for (GEO::index_t j=0; j<continuous.size(); ++j) y[continuous[j]] = z[j];
-                break;
-            }
-            default:
-                LOG::Fail(std::invalid_argument("Invalid CubeCover integer solver"));
-            }
-        }
-
-        const Eigen::VectorXd x = p*y;
+        Eigen::VectorXd x(p.rows());
+        fit({tets,volume,p,integers,stars,regular_edges,singular_edges},{x.data(),static_cast<std::size_t>(x.size())});
         if (!x.allFinite()) LOG::Fail(std::runtime_error("Nonfinite CubeCover solution"));
 
         const auto check = [](const double v) {
@@ -731,6 +686,82 @@ namespace geolio {
             for (GEO::index_t i=0; i<priority.size(); ++i) if (priority[i]) check(x[i]-std::round(x[i]));
 
         for (GEO::index_t i=0; i<12*n; ++i) mesh_cc_uvw_[i] = x[i];
+    }
+
+    Eigen::VectorXd CubeCover::Problem::minimize(
+        const Eigen::SparseMatrix<double>& matrix, const Eigen::VectorXd& target
+    ) {
+        return solve_normal_equations(matrix.transpose()*matrix,matrix.transpose()*target);
+    }
+
+    void CubeCover::Problem::solve_quadratic(
+        const Eigen::SparseMatrix<double>& reduced, const Eigen::VectorXd& g,
+        const IntegerSolver integer_solver, Eigen::VectorXd& y
+    ) const {
+        Eigen::SparseMatrix<double> normal;
+        Eigen::VectorXd rhs;
+        if (!y.size() || (!integers.empty() && integer_solver!=IntegerSolver::EigenDirectRounding)) {
+            normal = reduced.transpose()*reduced;
+            rhs = reduced.transpose()*g;
+            if (!y.size()) y = solve_normal_equations(normal,rhs);
+        }
+        if (integers.empty()) return;
+        switch (integer_solver) {
+#if defined(GEOLIO_ENABLE_COMISO) && GEOLIO_ENABLE_COMISO
+        case IntegerSolver::CoMISo:
+            round_with_comiso(normal,rhs,integers,y);
+            break;
+#endif
+        case IntegerSolver::EigenDirectRounding: {
+            for (const GEO::index_t i : integers) y[i] = std::round(y[i]);
+            if (integers.size()==static_cast<GEO::index_t>(reduced.cols())) break;
+
+            std::vector<GEO::index_t> continuous;
+            for (GEO::index_t i=0; i<static_cast<GEO::index_t>(reduced.cols()); ++i)
+                if (!std::binary_search(integers.begin(),integers.end(),i)) continuous.push_back(i);
+            Eigen::SparseMatrix<double> sub(g.size(),continuous.size());
+            for (GEO::index_t j=0; j<continuous.size(); ++j) {
+                sub.col(j) = reduced.col(continuous[j]);
+                y[continuous[j]] = 0;
+            }
+
+            const Eigen::VectorXd z = solve_normal_equations(sub.transpose()*sub,sub.transpose()*(g-reduced*y));
+            for (GEO::index_t j=0; j<continuous.size(); ++j) y[continuous[j]] = z[j];
+            break;
+        }
+        default:
+            LOG::Fail(std::invalid_argument("Invalid CubeCover integer solver"));
+        }
+    }
+
+    void CubeCover::fit(const Problem& problem, const std::span<double> result) const {
+        const auto& tets = problem.tets;
+        const auto& p = problem.projection;
+        const double volume = problem.volume;
+        const GEO::index_t n = mesh_.cells.nb();
+        std::vector<Eigen::Triplet<double>> entries;
+        Eigen::VectorXd g(9*n);
+        for (GEO::index_t t=0; t<n; ++t) {
+            // Eq. (8) integrates a constant squared residual on each tet.
+            // Normalizing by total volume leaves the minimizer unchanged.
+            const double weight = std::sqrt(tets[t].volume/volume);
+            for (GEO::index_t k=0; k<3; ++k) for (GEO::index_t j=0; j<3; ++j) {
+                const GEO::index_t row = 9*t+3*k+j;
+                g[row] = weight*scale*tets[t].frame(k,j);
+                for (GEO::index_t i=0; i<4; ++i)
+                    entries.emplace_back(row,12*t+3*i+k,weight*tets[t].grad(j,i));
+            }
+        }
+        if (!g.allFinite()) LOG::Fail(std::runtime_error("Nonfinite CubeCover target"));
+
+        Eigen::SparseMatrix<double> d(9*n,p.rows());
+        d.setFromTriplets(entries.begin(),entries.end());
+
+        // Eq. (10) restricted to x = P*y with C*P = 0 avoids Lagrange multipliers.
+        const Eigen::SparseMatrix<double> reduced = d*p;
+        Eigen::VectorXd y;
+        problem.solve_quadratic(reduced,g,integer_solver,y);
+        Eigen::Map<Eigen::VectorXd>(result.data(),p.rows()) = p*y;
     }
 
     void CubeCover::solve(const GEO::Mesh& meta_mesh) const {
