@@ -84,7 +84,7 @@ namespace geolio::geobox {
                 return nullptr;
 
             const auto grid = std::make_shared<MeshObject>(
-                "CubeCover Grid (" + source_name + ")", "", wireframe);
+                result_name("CubeCover Grid", source_name), "", wireframe);
             // A chart touching an integer triple may contribute only a point.
             const auto* attribute = wireframe.edges.nb() ? "edges.grid_axis" : "vertices.is_grid_point";
             if (!grid->display_attribute(attribute))

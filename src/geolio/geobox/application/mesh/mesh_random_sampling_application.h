@@ -87,12 +87,13 @@ namespace geolio::geobox
                 ImGui::Separator();
 
                 if (ImGui::Button("Perform", ImVec2(-1.0f, 0.0f)))
-                    perform(mesh);
+                    perform(*mesh_object);
             }
             ImGui::EndDisabled();
         }
 
-        void perform(const GEO::Mesh& mesh) const {
+        void perform(const MeshObject& source) const {
+            const auto& mesh = source.mesh();
             LOG::TRACE("{}({})", application_name_, __FUNCTION__);
 
             const GEO::index_t DIM = mesh.vertices.dimension() > 2 ? 3 : 2;
@@ -137,7 +138,8 @@ namespace geolio::geobox
             /* Build samples object */
             GEO::Mesh samples_mesh(DIM);
             samples_mesh.vertices.assign_points(sample_points.data(), DIM, samples_nb);
-            objects_.push_back(std::make_shared<MeshObject>("samples", "", samples_mesh));
+            objects_.push_back(std::make_shared<MeshObject>(
+                result_name("Samples", source.name()), "", samples_mesh));
 
             LOG::INFO("Done {}({})!", application_name_, __FUNCTION__);
         }

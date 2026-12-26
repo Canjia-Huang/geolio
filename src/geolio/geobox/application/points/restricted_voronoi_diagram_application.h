@@ -88,7 +88,7 @@ namespace geolio::geobox
                 ImGui::Separator();
 
                 if (ImGui::Button("Perform", ImVec2(-1.0f, 0.0f))) {
-                    perform(base_surface, samples);
+                    perform(*base_surface_object, samples);
 
                     base_surface_object->set_visible(false);
                 }
@@ -97,11 +97,12 @@ namespace geolio::geobox
         }
 
         void perform(
-            GEO::Mesh& base_surface,
+            MeshObject& source,
             const GEO::Mesh& samples
             ) const {
             LOG::TRACE("{}({})", application_name_, __FUNCTION__);
 
+            auto& base_surface = source.mesh();
             const GEO::SmartPointer delaunay = new GEO::PeriodicDelaunay3d(false);
             const auto& RVD = GEO::RestrictedVoronoiDiagram::create(delaunay, &base_surface);
 
@@ -115,7 +116,8 @@ namespace geolio::geobox
                 GEO::Mesh mesh_out;
                 RVD->compute_RVD(mesh_out, 0, cell_border_only_);
 
-                const auto RVD_object = std::make_shared<MeshObject>("RVD", "", mesh_out);
+                const auto RVD_object = std::make_shared<MeshObject>(
+                    result_name("RVD", source.name()), "", mesh_out);
                 if (!RVD_object->display_attribute((volumetric_ && !cell_border_only_) ? kCellRegionAttribute : kFacetRegionAttribute))
                     LOG::WARN("The result RVD mesh has no `{}` attribute to display (something may wrong?).",
                         (volumetric_ && !cell_border_only_) ? kCellRegionAttribute : kFacetRegionAttribute);
@@ -125,7 +127,8 @@ namespace geolio::geobox
                 GEO::Mesh mesh_out;
                 RVD->compute_RDT(mesh_out);
 
-                const auto RDT_object = std::make_shared<MeshObject>("RDT", "", mesh_out);
+                const auto RDT_object = std::make_shared<MeshObject>(
+                    result_name("RDT", source.name()), "", mesh_out);
                 objects_.push_back(RDT_object);
             }
 

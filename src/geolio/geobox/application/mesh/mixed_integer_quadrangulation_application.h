@@ -8,6 +8,10 @@
 #include <geolio/geobox/object/mesh_object.h>
 #include <geolio/common/log.h>
 #include <geolio/MIQ/miq.h>
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <stdexcept>
 
 namespace geolio::geobox
 {
@@ -22,126 +26,123 @@ namespace geolio::geobox
                  "David Bommes, Henrik Zimmer and Leif Kobbelt. ACM TOG 28(3), Article 77, 2009.",
                  "DOI 10.1145/1531326.1531383", "https://doi.org/10.1145/1531326.1531383"}
             };
-            reference_note_ = "The libigl/CoMISo implementation uses a supplied frame field or computes "
-                              "a 4-RoSy cross field to guide the UV grid.";
+            reference_note_ = "The libigl/CoMISo implementation requires a cross field on the selected "
+                              "mesh's triangles. A single direction per facet defines its orthogonal partner.";
         }
 
     protected:
+        [[nodiscard]] static bool accepts(const GEO::Mesh& mesh) {
+            const auto dimension = mesh.vertices.dimension();
+            return (dimension == 2 || dimension == 3) && mesh.facets.nb() && mesh.facets.are_simplices();
+        }
+
+        /// MIQ reads the first two directions, or completes one supplied direction.
+        [[nodiscard]] static bool compatible(
+            const GEO::Mesh& mesh,
+            const DirectionalObject& field
+            ) {
+            const auto count = field.vectors_nb_per_element();
+            return field.attached_mesh() == &mesh && field.subelements() == GEO::MESH_FACETS &&
+                   count > 0 && field.nb_frames() == mesh.facets.nb() &&
+                   field.vectors().size() == std::size_t{3} * count * mesh.facets.nb() &&
+                   field.vectors().size() <= std::numeric_limits<GEO::index_t>::max();
+        }
+
         void draw_window_contents() override {
-            // The mesh picker, offering the meshes this application accepts.
-            const bool selection_changed = draw_mesh_selector(
-                selected_mesh_object_,
-                [](const GEO::Mesh& mesh) {
-                    return mesh.facets.nb() > 0 && mesh.facets.are_simplices();
-                });
+            if (draw_mesh_selector(selected_mesh_object_, accepts)) {
+                selected_directional_object_.reset();
+                message_.clear();
+            }
+            const auto source = selected_mesh_object_.lock();
+            if (!source)
+                return;
+
+            if (draw_directional_selector(selected_directional_object_, [&](const DirectionalObject& field) {
+                return compatible(source->mesh(), field);
+            })) message_.clear();
+            if (selected_directional_object_.expired())
+                return;
 
             ImGui::Separator();
+            ImGui::SetNextItemWidth(slider_width_);
+            ImGui::DragFloat("Scale", &scale_, 0.001f, 0.001f, 1e8f);
+            ImGui::Checkbox("Snap boundary", &snap_boundary_);
+            ImGui::Separator();
+            if (ImGui::Button("Perform", ImVec2(-1.0f, 0.0f)))
+                perform(*source);
+            if (!message_.empty())
+                ImGui::TextWrapped("%s", message_.c_str());
+        }
 
-            ImGui::BeginDisabled(selected_mesh_object_.expired());
-            if (const auto mesh_object = selected_mesh_object_.lock();
-                mesh_object != nullptr
-                ) {
-                {
-                    ImGui::Checkbox("Use frame field", &use_precomputed_frame_field_);
-                    if (ImGui::IsItemHovered())
-                        ImGui::SetTooltip("Use a precomputed frame field, or automatically compute 4-RoSy directional field");
-                    if (use_precomputed_frame_field_) {
-                        draw_directional_selector(
-                            selected_directional_object_,
-                            [&mesh_object](const DirectionalObject& directional) {
-                                return directional.attached() &&
-                                       directional.subelements() == GEO::MESH_FACETS &&
-                                       directional.attached_mesh() == &(mesh_object->mesh());
-                            });
+        /// Require a live attachment even on direct calls. Solve on a copy so errors
+        /// leave the existing UVs, connectivity and painting mode unchanged.
+        void perform(MeshObject& source) {
+            message_.clear();
+            const auto field = selected_directional_object_.lock();
+            if (!accepts(source.mesh()) || !field || !compatible(source.mesh(), *field)) {
+                message_ = "Select a cross field on this mesh's triangles.";
+                return;
+            }
+            if (!std::isfinite(scale_) || scale_ <= 0) {
+                message_ = "Scale must be finite and positive.";
+                return;
+            }
+
+            try {
+                constexpr auto name = "tex_coord";
+                auto& attributes = source.mesh().facet_corners.attributes();
+                const bool exists = attributes.is_defined(name);
+                if (exists && !GEO::Attribute<double>::is_defined(attributes, name, 2))
+                    LOG::Fail(std::invalid_argument("Incompatible facet corner tex_coord attribute."));
+
+                GEO::Mesh mesh;
+                mesh.copy(source.mesh(), false);
+                mesh.vertices.set_double_precision();
+                if (mesh.vertices.dimension() == 2)
+                    mesh.vertices.set_dimension(3);
+                if (snap_boundary_)
+                    mesh.facets.connect();
+
+                const auto count = field->vectors_nb_per_element();
+                for (const auto f : mesh.facets) {
+                    const double* values = field->frames() + std::size_t{3} * count * f;
+                    for (GEO::index_t k = 0; k < count && k < 2; ++k) {
+                        const double* axis = values + 3 * k;
+                        const double length = std::hypot(axis[0], axis[1], axis[2]);
+                        if (!std::isfinite(length) || length == 0)
+                            LOG::Fail(std::invalid_argument("Invalid MIQ cross field direction."));
                     }
                 }
 
-                ImGui::Separator();
+                GEO::Attribute<double> uv;
+                uv.create_vector_attribute(mesh.facet_corners.attributes(), name, 2);
+                MixedIntegerQuadrangulation miq(mesh, uv);
+                miq.scale = scale_;
+                if (snap_boundary_)
+                    miq.set_snap_boundary();
+                miq.initialize_cross_field(count, field->frames());
+                miq.compute();
 
-                {
-                    ImGui::SetNextItemWidth(slider_width_);
-                    ImGui::DragFloat("Scale", &scale_, 0.001, 0.001, 1e8);
-                }
-
-                ImGui::Separator();
-
-                {
-                    ImGui::Checkbox("Snap boundary", &snap_boundary_);
-                }
-
-                ImGui::Separator();
-
-                const auto& mesh = mesh_object->mesh();
-                if (ImGui::Button("Perform", ImVec2(-1.0f, 0.0f))) {
-                    perform(mesh);
-                    mesh_object->set_painting_mode(PaintingMode::TEXTURE);
-                }
+                const auto size = std::size_t{2} * uv.size();
+                if (!std::all_of(uv.data(), uv.data() + size, [](double v) { return std::isfinite(v); }))
+                    LOG::Fail(std::runtime_error("MIQ returned nonfinite texture coordinates."));
+                GEO::Attribute<double> output;
+                if (exists)
+                    output.bind(attributes, name);
+                else
+                    output.create_vector_attribute(attributes, name, 2);
+                std::copy_n(uv.data(), size, output.data());
+                source.mesh_changed();
+                source.set_painting_mode(PaintingMode::TEXTURE);
+            } catch (const std::exception& error) {
+                message_ = error.what();
             }
-            ImGui::EndDisabled();
         }
 
-        void perform(const GEO::Mesh& mesh) const {
-            LOG::TRACE("{}({})", application_name_, __FUNCTION__);
-
-            GEO::Attribute<double> mesh_fc_uv;
-            mesh_fc_uv.bind_if_is_defined(mesh.facet_corners.attributes(), "tex_coord");
-            if (mesh_fc_uv.is_bound() && mesh_fc_uv.dimension() != 2)
-                mesh_fc_uv.destroy();
-            if (!mesh_fc_uv.is_bound())
-                mesh_fc_uv.create_vector_attribute(mesh.facet_corners.attributes(), "tex_coord", 2);
-            assert(mesh_fc_uv.is_bound());
-
-            MixedIntegerQuadrangulation miq(mesh, mesh_fc_uv);
-            miq.scale = scale_;
-            if (snap_boundary_)
-                miq.set_snap_boundary();
-
-            const bool output_cross = !use_precomputed_frame_field_;
-            if (use_precomputed_frame_field_) {
-                const auto directional_object = selected_directional_object_.lock();
-                if (directional_object != nullptr) {
-                    miq.initialize_cross_field(
-                        directional_object->vectors_nb_per_element(),
-                        directional_object->frames());
-                }
-            }
-            miq.compute();
-
-            /* Create directional object */
-            if (output_cross) {
-                std::vector<double> out_cross;
-                miq.get_cross_field(out_cross);
-                const auto directional_object = std::make_shared<DirectionalObject>(
-                    "cross field", "", 2, out_cross);
-
-                // The cross field lives on the facets it was computed on: an
-                // unattached field has nothing to be drawn on and stays invisible
-                // (see DirectionalObject::draw_scene()), until its properties are
-                // opened -- that panel is the only other place that attaches, so
-                // the field only appeared once the object was picked in the list.
-                // Attach it here, so that it shows up as soon as it is created.
-                const auto mesh_object = selected_mesh_object_.lock();
-                if (mesh_object == nullptr ||
-                    !directional_object->attach_to(mesh_object, GEO::MESH_FACETS)) {
-                    LOG::ERROR(
-                        "The computed cross field does not describe the facets of "
-                        "`{}`: it is left out of the scene.",
-                        mesh_object != nullptr ? mesh_object->name() : "");
-                    return;
-                }
-                objects_.push_back(directional_object);
-            }
-
-            LOG::INFO("Done {}({})!", application_name_, __FUNCTION__);
-        }
-
-        /** The mesh object picked with draw_mesh_selector(). */
         std::weak_ptr<MeshObject> selected_mesh_object_;
-
-        bool use_precomputed_frame_field_ = false;
         std::weak_ptr<DirectionalObject> selected_directional_object_;
-
-        float scale_ = 30.0;
+        std::string message_;
+        float scale_ = 30.0f;
         bool snap_boundary_ = true;
     };
 }

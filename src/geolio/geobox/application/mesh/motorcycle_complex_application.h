@@ -74,7 +74,7 @@ namespace geolio::geobox
                 ImGui::BeginDisabled(!all_quad);
                 {
                     if (ImGui::Button("Compute MotorcycleGraph", ImVec2(-1.0f, 0.0f))) {
-                        perform_motorcycle_graph(mesh);
+                        perform_motorcycle_graph(*mesh_object);
                         mesh_object->mesh_changed();
                         mesh_object->display_attribute("facets."+id_+":block");
                         mesh_object->set_colormap(RANDOM_COLORMAP_NAME);
@@ -85,7 +85,7 @@ namespace geolio::geobox
                 ImGui::BeginDisabled(!all_hex);
                 {
                     if (ImGui::Button("Compute MotorcycleComplex", ImVec2(-1.0f, 0.0f))) {
-                        perform_motorcycle_complex(mesh);
+                        perform_motorcycle_complex(*mesh_object);
                         mesh_object->mesh_changed();
                         mesh_object->display_attribute("cells."+id_+":block");
                         mesh_object->set_colormap(RANDOM_COLORMAP_NAME);
@@ -96,7 +96,8 @@ namespace geolio::geobox
             ImGui::EndDisabled();
         }
 
-        void perform_motorcycle_graph(const GEO::Mesh& mesh) const {
+        void perform_motorcycle_graph(const MeshObject& source) const {
+            const auto& mesh = source.mesh();
             LOG::TRACE("{}({})", application_name_, __FUNCTION__);
 
             QuadMotorCycleGraph MC(mesh);
@@ -114,14 +115,15 @@ namespace geolio::geobox
                 MC.create_coarse_mesh(coarse_mesh);
 
                 const auto object = std::make_shared<MeshObject>(
-                    "coarse mesh", "", coarse_mesh);
+                    result_name("Coarse Mesh", source.name()), "", coarse_mesh);
                 objects_.push_back(object);
             }
 
             LOG::INFO("Done {}({})!", application_name_, __FUNCTION__);
         }
 
-        void perform_motorcycle_complex(const GEO::Mesh& mesh) const {
+        void perform_motorcycle_complex(const MeshObject& source) const {
+            const auto& mesh = source.mesh();
             LOG::TRACE("{}({})", application_name_, __FUNCTION__);
 
             HexMotorCycleComplex MC(mesh);
@@ -139,7 +141,7 @@ namespace geolio::geobox
                 MC.create_coarse_mesh(coarse_mesh);
 
                 const auto object = std::make_shared<MeshObject>(
-                    "coarse mesh", "", coarse_mesh);
+                    result_name("Coarse Mesh", source.name()), "", coarse_mesh);
                 objects_.push_back(object);
             }
 

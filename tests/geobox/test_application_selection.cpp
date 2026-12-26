@@ -10,6 +10,7 @@
 #include <geogram/mesh/mesh.h>
 #include <geogram_gfx/third_party/imgui/imgui.h>
 #include <geolio/geobox/application/base_application.h>
+#include <geolio/geobox/application/mesh/mesh_random_sampling_application.h>
 #include <geolio/geobox/application/directional/algohex_sh_frame_field_application.h>
 #include <geolio/geobox/application/directional/sh_frame_field_application.h>
 #ifdef GEOLIO_ENABLE_MIQ
@@ -171,6 +172,81 @@ namespace geolio::test
             using Application::window_visible_;
         };
     }
+
+    TEST_F(ApplicationSelectionTest, SamplesIncludeSourceName) {
+        struct Panel : geobox::MeshRandomSamplingApplication {
+            using MeshRandomSamplingApplication::MeshRandomSamplingApplication;
+            using MeshRandomSamplingApplication::perform;
+        };
+        GEO::Mesh mesh;
+        make_triangle_mesh(mesh);
+        const auto source = make_object("Plate 1", mesh);
+        geobox::ApplicationObjects scene{source};
+        Panel panel(scene);
+        panel.perform(*source);
+        ASSERT_EQ(scene.size(), 2u);
+        EXPECT_EQ(scene.back()->name(), "Samples (Plate 1)");
+    }
+
+#ifdef GEOLIO_ENABLE_MIQ
+    TEST_F(ApplicationSelectionTest, MIQRequiresSuppliedFacetField) {
+        struct Panel : geobox::MixedIntegerQuadratulationApplication {
+            using MixedIntegerQuadratulationApplication::MixedIntegerQuadratulationApplication;
+            using MixedIntegerQuadratulationApplication::draw_window_contents;
+            using MixedIntegerQuadratulationApplication::perform;
+            using MixedIntegerQuadratulationApplication::selected_directional_object_;
+            using MixedIntegerQuadratulationApplication::message_;
+        };
+        GEO::Mesh mesh;
+        make_triangle_mesh(mesh);
+        mesh.vertices.create_vertex(GEO::vec3(1, 1, 0));
+        mesh.facets.create_triangle(1, 3, 2);
+        const auto source = make_object("square", mesh);
+        const auto other = make_object("other", mesh);
+        auto& attributes = source->mesh().facet_corners.attributes();
+        geobox::ApplicationObjects scene{source};
+        Panel panel(scene);
+        const auto check_empty = [&] {
+            frame([&] {
+                panel.draw_window_contents();
+                EXPECT_EQ(ImGui::GetItemRectSize().x, ImGui::CalcTextSize("No `Field` object available.").x);
+                return true;
+            });
+            panel.perform(*source);
+            EXPECT_FALSE(panel.message_.empty());
+            EXPECT_FALSE(attributes.is_defined("tex_coord"));
+        };
+        check_empty();
+        const auto field = std::make_shared<geobox::DirectionalObject>(
+            "cross", "", 2, std::vector<double>{1,0,0, 0,1,0, 1,0,0, 0,1,0});
+        ASSERT_TRUE(field->attach_to(other, GEO::MESH_FACETS));
+        scene.push_back(field);
+        check_empty();
+        panel.selected_directional_object_ = field;
+        panel.perform(*source);
+        EXPECT_FALSE(attributes.is_defined("tex_coord"));
+        ASSERT_TRUE(field->attach_to(source, GEO::MESH_FACETS));
+        frame([&] {
+            panel.draw_window_contents();
+            return true;
+        });
+        panel.perform(*source);
+        ASSERT_TRUE(GEO::Attribute<double>::is_defined(attributes, "tex_coord", 2)) << panel.message_;
+        EXPECT_EQ(source->painting_mode(), geobox::PaintingMode::TEXTURE);
+        EXPECT_EQ(scene.size(), 2u);
+        GEO::Attribute<double> uv(attributes, "tex_coord");
+        uv.fill(17.);
+        scene.pop_back();
+        frame([&] {
+            panel.draw_window_contents();
+            return true;
+        });
+        panel.perform(*source);
+        EXPECT_FALSE(panel.message_.empty());
+        for (GEO::index_t i = 0; i < 2 * uv.size(); ++i)
+            EXPECT_EQ(uv[i], 17.);
+    }
+#endif
 
     /// Citations are visible before mesh selection, even with an empty scene.
     TEST_F(ApplicationSelectionTest, ReferencesPrecedeMeshPicker) {

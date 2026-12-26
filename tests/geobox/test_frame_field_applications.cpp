@@ -148,6 +148,7 @@ namespace geolio::test
         ASSERT_EQ(scene.size(), 4u);
         const auto grid = std::dynamic_pointer_cast<geobox::MeshObject>(scene.back());
         ASSERT_TRUE(grid);
+        EXPECT_EQ(grid->name(), "CubeCover Grid (sample)");
         EXPECT_TRUE(grid->visible());
         EXPECT_FALSE(source->visible());
         EXPECT_FALSE(field->visible());
@@ -159,6 +160,8 @@ namespace geolio::test
         EXPECT_EQ(grid->mesh().edges.nb(), 24u);
         EXPECT_EQ(grid->mesh().cells.nb(), 0u);
         EXPECT_TRUE(grid->mesh().vertices.attributes().is_defined("is_grid_point"));
+        EXPECT_TRUE(GEO::Attribute<GEO::index_t>::is_defined(grid->mesh().vertices.attributes(), "cell_index", 1));
+        EXPECT_TRUE(GEO::Attribute<GEO::index_t>::is_defined(grid->mesh().edges.attributes(), "cell_index", 1));
         EXPECT_EQ(source->mesh().edges.nb(), 0u);
         output.fill(42.);
         panel.selected_field_.reset();
@@ -263,6 +266,7 @@ namespace geolio::test
         ImGui::EndFrame();
         EXPECT_FALSE(source->mesh().cell_corners.attributes().is_defined("cubecover_uvw"));
         click_perform(smooth);
+        EXPECT_EQ(scene.back()->name(), "SH Frame Field (sample)");
         check_result(scene,source,GEO::MESH_CELLS,true);
         cover.mode_ = static_cast<int>(CubeCover::Mode::Seamless);
         cover.scale_ = 3.;
