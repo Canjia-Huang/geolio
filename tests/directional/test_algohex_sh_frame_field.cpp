@@ -1,4 +1,4 @@
-#include <geolio/directional/algohex_sh_cross_frame_field.h>
+#include <geolio/directional/algohex_sh_frame_field.h>
 #include <geolio/directional/spherical_harmonics.h>
 #include "sh_frame_field_visualization.h"
 #include <gtest/gtest.h>
@@ -38,8 +38,8 @@ namespace geolio::test
         const Eigen::Matrix3d rotation =
             Eigen::AngleAxisd(.48, Eigen::Vector3d(1., 3., 2.).normalized()).toRotationMatrix();
         make_grid(mesh, rotation, false);
-        AlgoHexSHCrossFrameField field(mesh);
-        std::vector<double> cells(9 * mesh.cells.nb() + 1, -17.);
+        AlgoHexSHFrameField field(mesh);
+        std::vector<double> cells(field.value_count() + 1, -17.);
         field.compute(cells.data());
         EXPECT_EQ(cells.back(), -17.);
         for (const auto c : mesh.cells) {
@@ -57,7 +57,7 @@ namespace geolio::test
     TEST(AlgoHexSH, RoundedGridIteration) {
         GEO::Mesh mesh;
         make_grid(mesh, Eigen::Matrix3d::Identity(), true);
-        AlgoHexSHCrossFrameField field(mesh);
+        AlgoHexSHFrameField field(mesh);
         std::set<std::pair<GEO::index_t, GEO::index_t>> edges;
         for (const auto c : mesh.cells)
             for (int i = 0; i < 4; ++i)
@@ -84,7 +84,7 @@ namespace geolio::test
     TEST(AlgoHexSH, TetWildCellProjection) {
         GEO::Mesh mesh;
         ASSERT_NO_FATAL_FAILURE(load_tetwild_mesh(mesh));
-        AlgoHexSHCrossFrameField field(mesh);
+        AlgoHexSHFrameField field(mesh);
         Eigen::Matrix<double, 9, Eigen::Dynamic> vertices(9, mesh.vertices.nb()), cells(9, mesh.cells.nb());
         field.compute_vertices(vertices.data());
         field.compute(cells.data());
@@ -100,13 +100,13 @@ namespace geolio::test
 
     TEST(AlgoHexSH, InvalidInputs) {
         GEO::Mesh mesh;
-        AlgoHexSHCrossFrameField field(mesh);
+        AlgoHexSHFrameField field(mesh);
         field.compute(nullptr);
         field.compute_vertices(nullptr);
         make_grid(mesh, Eigen::Matrix3d::Identity(), false);
         EXPECT_THROW(field.compute(nullptr), std::invalid_argument);
         EXPECT_THROW(field.compute_vertices(nullptr), std::invalid_argument);
-        std::vector<double> result(9 * mesh.cells.nb());
+        std::vector<double> result(field.value_count());
         field.penalty = 0.;
         EXPECT_THROW(field.compute(result.data()), std::invalid_argument);
         field.penalty = 100.;

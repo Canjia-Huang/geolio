@@ -1,5 +1,5 @@
 #pragma once
-#include <geogram/mesh/mesh.h>
+#include "sh_frame_field_base.h"
 
 namespace geolio
 {
@@ -9,12 +9,9 @@ namespace geolio
      * sharp edges are unconstrained. Components with no usable directions default to identity.
      * Uses geolio's SH projector and block CG after eliminating auxiliary variables.
      */
-    class AlgoHexSHCrossFrameField {
+    class AlgoHexSHFrameField : public SHFrameFieldBase {
     public:
-        /**
-         * @param[in] mesh Borrowed consistently oriented tetrahedra with current cells.connect() adjacency.
-         */
-        explicit AlgoHexSHCrossFrameField(const GEO::Mesh& mesh) : mesh_(mesh) {}
+        using SHFrameFieldBase::SHFrameFieldBase;
 
         /**
          * @brief Project the average of the four vertex harmonics per tetrahedron.
@@ -23,7 +20,7 @@ namespace geolio
          * @throws std::invalid_argument Invalid geometry, settings or buffer.
          * @throws std::runtime_error Linear solve or numerical failure.
          */
-        void compute(double* coefficients) const;
+        void compute(double* coefficients) const override;
 
         /**
          * @brief Return the native vertex field before cell interpolation.
@@ -44,8 +41,5 @@ namespace geolio
          * Maximum local linearization steps. Zero returns the projected relaxation.
          */
         GEO::index_t max_iterations = 500;
-
-    private:
-        const GEO::Mesh& mesh_;
     };
 }

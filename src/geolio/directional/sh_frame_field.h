@@ -2,20 +2,19 @@
 // Created by huangcanjia <huangcanjia0214@gmail.com> on 2026/12/25.
 // Copyright (c) 2026 Graphics@XMU (https://graphics.xmu.edu.cn). All rights reserved.
 //
-#ifndef GEOLIO_SH_CROSS_FRAME_FIELD_H
-#define GEOLIO_SH_CROSS_FRAME_FIELD_H
-#include <geogram/mesh/mesh.h>
+#ifndef GEOLIO_SH_FRAME_FIELD_H
+#define GEOLIO_SH_FRAME_FIELD_H
+#include "sh_frame_field_base.h"
 
 namespace geolio
 {
-    /// @brief Boundary-aligned smooth 3D cross frames (Huang et al., 2011).
-    class SphericalHarmonicsCrossFrameField {
+    /// @brief Boundary-aligned smooth 3D frames (Huang et al., 2011).
+    class SphericalHarmonicsFrameField : public SHFrameFieldBase {
     public:
-        /// @param[in] mesh Borrowed tetrahedral mesh. It must outlive this object.
-        explicit SphericalHarmonicsCrossFrameField(const GEO::Mesh& mesh) : mesh_(mesh) {}
+        using SHFrameFieldBase::SHFrameFieldBase;
 
         /**
-         * @brief Computes one boundary-aligned cross frame per tetrahedron.
+         * @brief Computes one boundary-aligned frame per tetrahedron.
          * @param[out] coefficients Caller-owned contiguous buffer of at least 9 * mesh.cells.nb() doubles.
          *         Coefficients are written in cell order, m = -4,...,4.
          *         Each block has norm sqrt(12) and contains real SH coefficients,
@@ -34,7 +33,7 @@ namespace geolio
          * @throws std::runtime_error On a failed linear solve or nonfinite iterate.
          * @throws std::length_error If the problem exceeds the optimizer index range.
          */
-        void compute(double* coefficients) const;
+        void compute(double* coefficients) const override;
 
         /// @brief Location of the unknowns and corresponding smoothness operator.
         enum class Discretization {
@@ -54,10 +53,7 @@ namespace geolio
 
         /// Maximum HLBFGS steps. Zero returns the projected initialization.
         GEO::index_t max_iterations = 1000;
-
-    protected:
-        const GEO::Mesh& mesh_;
     };
 }
 
-#endif // GEOLIO_SH_CROSS_FRAME_FIELD_H
+#endif // GEOLIO_SH_FRAME_FIELD_H

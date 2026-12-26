@@ -2,7 +2,7 @@
 // Created by huangcanjia <huangcanjia0214@gmail.com> on 2026/12/25.
 // Copyright (c) 2026 Graphics@XMU (https://graphics.xmu.edu.cn). All rights reserved.
 //
-#include "sh_cross_frame_field.h"
+#include "sh_frame_field.h"
 #include "spherical_harmonics.h"
 #include <geolio/common/lbfgs_optimizer_geogram.h>
 #include <geolio/common/log.h>
@@ -44,9 +44,9 @@ namespace geolio
             Eigen::Matrix<double, 9, Eigen::Dynamic> rhs, q, gradient;
             std::vector<Eigen::Matrix3d> base;
 
-            SmoothField(const GEO::Mesh& mesh, const SphericalHarmonicsCrossFrameField& field)
+            SmoothField(const GEO::Mesh& mesh, const SphericalHarmonicsFrameField& field)
                 : mesh(mesh), alignment_weight(field.alignment_weight),
-                  cell_based(field.discretization == SphericalHarmonicsCrossFrameField::Discretization::CellBased) {}
+                  cell_based(field.discretization == SphericalHarmonicsFrameField::Discretization::CellBased) {}
 
             /// @brief Build the selected degrees of freedom and check shared face connectivity.
             void initialize_dofs() {
@@ -342,17 +342,14 @@ namespace geolio
         };
     }
 
-    void SphericalHarmonicsCrossFrameField::compute(
+    void SphericalHarmonicsFrameField::compute(
         double* const coefficients
         ) const {
         if (!std::isfinite(initial_weight) || initial_weight <= 0 || !std::isfinite(alignment_weight) ||
             alignment_weight < 0)
             LOG::Fail(std::invalid_argument("Invalid SH weights"));
-        if (!mesh_.cells.nb())
+        if (!has_cell_output(coefficients))
             return;
-
-        if (coefficients == nullptr)
-            LOG::Fail(std::invalid_argument("Expected a writable SH output buffer for a nonempty mesh"));
 
         if (mesh_.cells.nb() > std::numeric_limits<GEO::index_t>::max() / 9 ||
             max_iterations > std::numeric_limits<int>::max())

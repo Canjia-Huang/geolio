@@ -1,4 +1,4 @@
-#include "algohex_sh_cross_frame_field.h"
+#include "algohex_sh_frame_field.h"
 #include "spherical_harmonics.h"
 #include <geolio/common/log.h>
 #include <Eigen/Cholesky>
@@ -203,7 +203,7 @@ namespace geolio
          * @brief Project after every solve and monitor the projected graph energy.
          */
         Eigen::Matrix<double, 9, Eigen::Dynamic> optimize(const GEO::Mesh& mesh,
-                                                          const AlgoHexSHCrossFrameField& settings) {
+                                                          const AlgoHexSHFrameField& settings) {
             const double weight = settings.penalty * settings.penalty;
             if (!(settings.penalty > 0 && weight > 0 && std::isfinite(weight) &&
                   settings.dihedral_angle >= 0 && settings.dihedral_angle <= 180))
@@ -226,7 +226,7 @@ namespace geolio
         }
     }
 
-    void AlgoHexSHCrossFrameField::compute_vertices(double* coefficients) const {
+    void AlgoHexSHFrameField::compute_vertices(double* coefficients) const {
         if (!mesh_.vertices.nb())
             return;
         if (!coefficients)
@@ -235,11 +235,9 @@ namespace geolio
         output = optimize(mesh_, *this);
     }
 
-    void AlgoHexSHCrossFrameField::compute(double* coefficients) const {
-        if (!mesh_.cells.nb())
+    void AlgoHexSHFrameField::compute(double* coefficients) const {
+        if (!has_cell_output(coefficients))
             return;
-        if (!coefficients)
-            LOG::Fail(std::invalid_argument("Missing cell SH output"));
         const auto field = optimize(mesh_, *this);
         for (const GEO::index_t c : mesh_.cells) {
             sh4::Coefficients sum = sh4::Coefficients::Zero();

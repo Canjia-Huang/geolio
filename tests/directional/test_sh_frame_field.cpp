@@ -2,7 +2,8 @@
 // Created by huangcanjia <huangcanjia0214@gmail.com> on 2026/12/25.
 // Copyright (c) 2026 Graphics@XMU (https://graphics.xmu.edu.cn). All rights reserved.
 //
-#include <geolio/directional/sh_cross_frame_field.h>
+#include <geolio/directional/sh_frame_field.h>
+#include <geolio/directional/algohex_sh_frame_field.h>
 #include <geolio/directional/spherical_harmonics.h>
 #include <geogram/mesh/mesh_geometry.h>
 #include "sh_frame_field_visualization.h"
@@ -80,7 +81,7 @@ namespace geolio::test
             Eigen::AngleAxisd(.71, Eigen::Vector3d(1, 3, 2).normalized()).toRotationMatrix();
         cube(mesh, 2.7 * R);
         std::vector<double> result(9 * mesh.cells.nb());
-        SphericalHarmonicsCrossFrameField(mesh).compute(result.data());
+        SphericalHarmonicsFrameField(mesh).compute(result.data());
         ASSERT_EQ(result.size(), 54u);
         for (GEO::index_t i = 0; i < 6; ++i) {
             const Eigen::Map<const sh4::Coefficients> q(result.data() + 9 * i);
@@ -98,9 +99,9 @@ namespace geolio::test
         mesh.vertices.point(3) += GEO::vec3(-0.08, 0.21, -0.17);
         mesh.vertices.point(5) += GEO::vec3(0.05, -0.11, 0.14);
 
-        SphericalHarmonicsCrossFrameField field(mesh);
-        EXPECT_EQ(field.discretization, SphericalHarmonicsCrossFrameField::Discretization::FaceBased);
-        field.discretization = SphericalHarmonicsCrossFrameField::Discretization::CellBased;
+        SphericalHarmonicsFrameField field(mesh);
+        EXPECT_EQ(field.discretization, SphericalHarmonicsFrameField::Discretization::FaceBased);
+        field.discretization = SphericalHarmonicsFrameField::Discretization::CellBased;
         field.initial_weight = 10.;
         field.max_iterations = 0;
         std::vector<double> result(9 * mesh.cells.nb());
@@ -153,8 +154,8 @@ namespace geolio::test
         mesh.cells.create_tet(0, 1, 2, 3);
         mesh.cells.connect();
 
-        SphericalHarmonicsCrossFrameField field(mesh);
-        field.discretization = SphericalHarmonicsCrossFrameField::Discretization::CellBased;
+        SphericalHarmonicsFrameField field(mesh);
+        field.discretization = SphericalHarmonicsFrameField::Discretization::CellBased;
         sh4::Coefficients result;
         field.compute(result.data());
         ASSERT_TRUE(result.allFinite());
@@ -168,7 +169,7 @@ namespace geolio::test
         A(2, 0) = .23;
         cube(mesh, A);
 
-        SphericalHarmonicsCrossFrameField field(mesh);
+        SphericalHarmonicsFrameField field(mesh);
         field.max_iterations = 0;
         std::vector<double> initial(9 * mesh.cells.nb());
         field.compute(initial.data());
@@ -203,15 +204,47 @@ namespace geolio::test
         }
     }
 
+    TEST(SHFrameFieldBase, SharedCellOutputs) {
+        GEO::Mesh mesh;
+        const SphericalHarmonicsFrameField smooth(mesh);
+        const AlgoHexSHFrameField algohex(mesh);
+        const std::array<const SHFrameFieldBase*, 2> solvers{&smooth, &algohex};
+        for (const auto* solver : solvers) {
+            EXPECT_EQ(solver->value_count(), 0);
+            EXPECT_NO_THROW(solver->compute_frames(nullptr));
+        }
+
+        const Eigen::Matrix3d rotation =
+            Eigen::AngleAxisd(.48, Eigen::Vector3d(1., 3., 2.).normalized()).toRotationMatrix();
+        cube(mesh, rotation);
+        for (const auto* solver : solvers) {
+            ASSERT_EQ(solver->value_count(), 9 * mesh.cells.nb());
+            EXPECT_THROW(solver->compute_frames(nullptr), std::invalid_argument);
+            std::vector<double> coefficients(solver->value_count());
+            std::vector<double> frames(solver->value_count() + 2, -17.);
+            solver->compute(coefficients.data());
+            solver->compute_frames(frames.data() + 1);
+            EXPECT_EQ(frames.front(), -17.);
+            EXPECT_EQ(frames.back(), -17.);
+            for (const GEO::index_t c : mesh.cells) {
+                const Eigen::Map<const sh4::Coefficients> q(coefficients.data() + 9 * c);
+                const Eigen::Map<const Eigen::Matrix3d> axes(frames.data() + 1 + 9 * c);
+                EXPECT_NEAR(axes.determinant(), 1., 1e-12);
+                EXPECT_LT((axes.transpose() * axes - Eigen::Matrix3d::Identity()).norm(), 1e-12);
+                EXPECT_LT((sh4::frame(axes) - q).norm(), 1e-8);
+            }
+        }
+    }
+
     TEST(SHFrameField, CellAttribute) {
         GEO::Mesh mesh;
         cube(mesh, Eigen::Matrix3d::Identity());
         GEO::Attribute<double> attribute;
         attribute.create_vector_attribute(mesh.cells.attributes(), "cell_sh", 9);
 
-        const SphericalHarmonicsCrossFrameField field(mesh);
+        const SphericalHarmonicsFrameField field(mesh);
         field.compute(attribute.data());
-        std::vector<double> expected(9 * mesh.cells.nb());
+        std::vector<double> expected(field.value_count());
         field.compute(expected.data());
         for (GEO::index_t i = 0; i < expected.size(); ++i)
             EXPECT_DOUBLE_EQ(attribute[i], expected[i]);
@@ -225,7 +258,7 @@ namespace geolio::test
         constexpr double sentinel = -123.;
         std::vector<double> storage(9 * mesh.cells.nb() + 2, sentinel);
 
-        SphericalHarmonicsCrossFrameField(mesh).compute(storage.data() + 1);
+        SphericalHarmonicsFrameField(mesh).compute(storage.data() + 1);
 
         EXPECT_EQ(storage.front(), sentinel);
         EXPECT_EQ(storage.back(), sentinel);
@@ -258,7 +291,7 @@ namespace geolio::test
                 EXPECT_EQ(label[f], 17u);
         };
 
-        const SphericalHarmonicsCrossFrameField field(input);
+        const SphericalHarmonicsFrameField field(input);
         std::vector<double> result(9 * input.cells.nb());
         field.compute(result.data());
         check_attributes();
@@ -280,7 +313,7 @@ namespace geolio::test
         cube(mesh, Eigen::Matrix3d::Identity());
         mesh.cells.create_tet(0, 1, 3, 7);
         mesh.cells.connect();
-        const SphericalHarmonicsCrossFrameField field(mesh);
+        const SphericalHarmonicsFrameField field(mesh);
         std::vector<double> output(9 * mesh.cells.nb());
         EXPECT_THROW(field.compute(output.data()), std::invalid_argument);
     }
@@ -288,11 +321,11 @@ namespace geolio::test
     /**
      * @brief Solve the selected SH discretization on the TetWild fixture and export its frames.
      */
-    static void export_tetwild_frames(const SphericalHarmonicsCrossFrameField::Discretization mode) {
+    static void export_tetwild_frames(const SphericalHarmonicsFrameField::Discretization mode) {
         GEO::Mesh mesh;
         ASSERT_NO_FATAL_FAILURE(load_tetwild_mesh(mesh));
 
-        if (mode == SphericalHarmonicsCrossFrameField::Discretization::FaceBased) {
+        if (mode == SphericalHarmonicsFrameField::Discretization::FaceBased) {
             // Three near-coplanar tets in this fixture make the CR system ill-conditioned.
             // Lift their first vertex on the same side of the opposite face in memory only.
             constexpr double minimum_relative_height = 0.005;
@@ -321,26 +354,26 @@ namespace geolio::test
         }
 
         Eigen::Matrix<double, 9, Eigen::Dynamic> cells(9, mesh.cells.nb());
-        SphericalHarmonicsCrossFrameField field(mesh);
+        SphericalHarmonicsFrameField field(mesh);
         field.discretization = mode;
-        if (mode == SphericalHarmonicsCrossFrameField::Discretization::CellBased)
+        if (mode == SphericalHarmonicsFrameField::Discretization::CellBased)
             field.initial_weight = field.alignment_weight;
         field.compute(cells.data());
         export_sh_frames(mesh, cells);
     }
 
     TEST(SHFrameField, TetWildHexFrames) {
-        export_tetwild_frames(SphericalHarmonicsCrossFrameField::Discretization::FaceBased);
+        export_tetwild_frames(SphericalHarmonicsFrameField::Discretization::FaceBased);
     }
 
     TEST(SHFrameField, TetWildCellBasedHexFrames) {
-        export_tetwild_frames(SphericalHarmonicsCrossFrameField::Discretization::CellBased);
+        export_tetwild_frames(SphericalHarmonicsFrameField::Discretization::CellBased);
     }
 
     TEST(SHFrameField, EmptyAndInvalid) {
         GEO::Mesh mesh;
 
-        SphericalHarmonicsCrossFrameField field(mesh);
+        SphericalHarmonicsFrameField field(mesh);
         std::vector<double> output;
         EXPECT_NO_THROW(field.compute(nullptr));
         field.initial_weight = 0.;
