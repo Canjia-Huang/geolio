@@ -441,7 +441,16 @@ namespace geolio {
         require(mode == Mode::Seamless || mode == Mode::GridAutomorphism ||
                 mode == Mode::IntegerGridMap, "Invalid CubeCover mode");
         const bool snap_grid = mode == Mode::IntegerGridMap;
-        const bool integer_transitions = mode != Mode::Seamless;
+        if (snap_grid && (align_boundary || align_singular_edges)) {
+            LOG::WARN("IntegerGridMap always snaps boundaries and singular edges to the integer grid. "
+                      "Redundant options: {}{}{}.", align_boundary ? "align_boundary" : "",
+                      align_boundary && align_singular_edges ? ", " : "",
+                      align_singular_edges ? "align_singular_edges" : "");
+        }
+
+        // Rank 1 marks face translations, rank 2 marks snapped coordinates.
+        // Keep the same pivot order even when Seamless leaves translations free.
+        const GEO::index_t integer_rank = mode == Mode::Seamless ? 2 : 1;
 
         assert(n <= max_tets);
         assert(frames.size()==9*n);
@@ -606,7 +615,7 @@ namespace geolio {
 
             // Holonomy fixes the edge direction in every mode. Integer gaps
             // alone may leave its two transverse coordinates half-integral.
-            if (!snap_grid) continue;
+            if (!snap_grid && !align_singular_edges) continue;
             for (const auto& [t,r] : transport)
                 for (GEO::index_t k=0; k<3; ++k) if (r(k,axis)==0)
                     for (const GEO::index_t v : edge) priority[dof(t,v,k)] = 2;
@@ -664,10 +673,8 @@ namespace geolio {
         const Eigen::SparseMatrix<double> p = reduction(constraints,priority,free);
 
         std::vector<GEO::index_t> integers;
-        if (integer_transitions) {
-            for (GEO::index_t i=0; i<free.size(); ++i)
-                if (priority[free[i]]) integers.push_back(i);
-        }
+        for (GEO::index_t i = 0; i < free.size(); ++i)
+            if (priority[free[i]] >= integer_rank) integers.push_back(i);
 
         Eigen::VectorXd x(p.rows());
         fit({tets,volume,p,integers,stars,regular_edges,singular_edges},{x.data(),static_cast<std::size_t>(x.size())});
@@ -682,8 +689,8 @@ namespace geolio {
             for (const auto& [i,v] : row) residual += v*x[i];
             check(residual);
         }
-        if (integer_transitions)
-            for (GEO::index_t i=0; i<priority.size(); ++i) if (priority[i]) check(x[i]-std::round(x[i]));
+        for (GEO::index_t i = 0; i < priority.size(); ++i)
+            if (priority[i] >= integer_rank) check(x[i] - std::round(x[i]));
 
         for (GEO::index_t i=0; i<12*n; ++i) mesh_cc_uvw_[i] = x[i];
     }

@@ -484,6 +484,22 @@ namespace geolio::test {
                 if (mode==geolio::CubeCover::Mode::GridAutomorphism) EXPECT_NEAR(distance,0.5,1e-9);
                 if (mode==geolio::CubeCover::Mode::IntegerGridMap) EXPECT_LT(distance,1e-9);
             }
+
+            // Moving the chart origin to the singular line leaves the exact
+            // 0.6-wide sectors unchanged, including their fractional outer faces.
+            EXPECT_FALSE(solver->align_singular_edges);
+            if (mode == geolio::CubeCover::Mode::IntegerGridMap) continue;
+            solver->align_singular_edges = true;
+            run();
+            solver->align_singular_edges = false;
+            EXPECT_LT(rms_error(), 1e-9);
+            for (const GEO::index_t t : {0u, 3u, 6u}) {
+                for (GEO::index_t k = 0; k < 2; ++k) {
+                    const double transverse = uv(t, 3)[k];
+                    EXPECT_NEAR(transverse, std::round(transverse), 1e-9);
+                    EXPECT_NEAR(uv(t, 7)[k], transverse, 1e-9);
+                }
+            }
         }
     }
 
@@ -493,6 +509,35 @@ namespace geolio::test {
         run();
         EXPECT_FALSE(solver->is_locally_injective());
         EXPECT_EQ(solver->count_flipped_tets(true),6u);
+    }
+
+    TEST_F(CubeCoverTest, WarnsOnceForRedundantGridAlignment) {
+        cube();
+        const auto capture = std::make_shared<spdlog::sinks::ringbuffer_sink_mt>(8);
+        capture->set_pattern("%l %v");
+        auto& sinks = spdlog::default_logger()->sinks();
+        sinks.push_back(capture);
+        EXPECT_NO_THROW(run());
+        solver->align_boundary = true;
+        EXPECT_NO_THROW(run());
+        solver->align_boundary = false;
+        solver->align_singular_edges = true;
+        EXPECT_NO_THROW(run());
+        solver->align_boundary = true;
+        EXPECT_NO_THROW(run());
+        solver->mode = geolio::CubeCover::Mode::Seamless;
+        EXPECT_NO_THROW(run());
+        solver->mode = geolio::CubeCover::Mode::GridAutomorphism;
+        EXPECT_NO_THROW(run());
+        sinks.pop_back();
+
+        const auto entries = capture->last_formatted();
+        ASSERT_EQ(entries.size(), 3u);
+        for (const auto& entry : entries)
+            EXPECT_TRUE(entry.starts_with("warning IntegerGridMap"));
+        EXPECT_NE(entries[0].find("align_boundary."), std::string::npos);
+        EXPECT_NE(entries[1].find("align_singular_edges."), std::string::npos);
+        EXPECT_NE(entries[2].find("align_boundary, align_singular_edges."), std::string::npos);
     }
 
     TEST_F(CubeCoverTest, LogsEachFailureOnce) {

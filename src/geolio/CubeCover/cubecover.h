@@ -65,7 +65,8 @@ namespace geolio
          *
          * The continuous stage minimizes the volume-weighted squared gradient error.
          * The selected @ref mode determines which independent variables are rounded
-         * before refitting the remaining coordinates. Seamless skips rounding.
+         * before refitting the remaining coordinates. Seamless skips rounding unless
+         * @ref align_singular_edges requests integer coordinates on singular edges.
          */
         void solve(std::span<const double> frames) const;
 
@@ -181,7 +182,7 @@ namespace geolio
         };
 
         /// Defaults to CoMISo when enabled by CMake, otherwise EigenDirectRounding.
-        /// Ignored for Seamless and systems without independent integer variables.
+        /// Ignored when there are no independent integer variables.
 #if defined(GEOLIO_ENABLE_COMISO) && GEOLIO_ENABLE_COMISO
         IntegerSolver integer_solver = IntegerSolver::CoMISo;
 #else
@@ -191,6 +192,13 @@ namespace geolio
         /// Also enforce constant boundary coordinates in the first two modes.
         /// These coordinates may be fractional. IntegerGridMap always aligns the boundary.
         bool align_boundary = false;
+
+        /// Snap each interior singular edge to an integer grid line (Eq. 5).
+        /// Holonomy already fixes its direction. Only the two transverse UVW
+        /// coordinates are snapped, leaving the axial coordinate free. This
+        /// does not require integer face translations in Seamless mode.
+        /// IntegerGridMap always snaps singular edges regardless of this flag.
+        bool align_singular_edges = false;
 
     protected:
         /// Read-only overrides indexed by mesh.cells.facet(cell, local_facet).

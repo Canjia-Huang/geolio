@@ -73,12 +73,15 @@ namespace geolio::geobox
 
             draw_settings();
             ImGui::Combo("Constraints", &mode_, "Seamless\0Grid automorphism\0Integer grid map\0");
-            if (mode_ != static_cast<int>(CubeCover::Mode::IntegerGridMap))
+            if (mode_ != static_cast<int>(CubeCover::Mode::IntegerGridMap)) {
                 ImGui::Checkbox("Align boundary", &align_boundary_);
-            else
+                ImGui::Checkbox("Align singular edges", &align_singular_edges_);
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip("Snap interior singular edges to integer grid lines.");
+            } else
                 ImGui::TextWrapped("Boundary and singularities snap to the integer grid.");
 #if defined(GEOLIO_ENABLE_COMISO) && GEOLIO_ENABLE_COMISO
-            if (mode_ != static_cast<int>(CubeCover::Mode::Seamless))
+            if (mode_ != static_cast<int>(CubeCover::Mode::Seamless) || align_singular_edges_)
                 ImGui::Checkbox("CoMISo multiple rounding", &comiso_);
 #endif
             ImGui::TextWrapped("Output: cell_corners.%s (replaced on success).", attribute_.c_str());
@@ -147,6 +150,7 @@ namespace geolio::geobox
                 auto solver = make_solver(mesh, uvw);
                 solver->mode = static_cast<CubeCover::Mode>(mode_);
                 solver->align_boundary = align_boundary_;
+                solver->align_singular_edges = align_singular_edges_;
 #if defined(GEOLIO_ENABLE_COMISO) && GEOLIO_ENABLE_COMISO
                 if (!comiso_) solver->integer_solver = CubeCover::IntegerSolver::EigenDirectRounding;
 #endif
@@ -185,6 +189,7 @@ namespace geolio::geobox
         const std::string attribute_;
         int mode_;
         bool align_boundary_ = false;
+        bool align_singular_edges_ = false;
 #if defined(GEOLIO_ENABLE_COMISO) && GEOLIO_ENABLE_COMISO
         bool comiso_ = true;
 #endif
