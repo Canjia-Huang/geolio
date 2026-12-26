@@ -7,6 +7,7 @@
 #include <geolio/directional/spherical_harmonics.h>
 #include <geogram/mesh/mesh_geometry.h>
 #include "sh_frame_field_visualization.h"
+#include "sh_reference.h"
 #include <Eigen/Cholesky>
 #include <gtest/gtest.h>
 #include "../utils.h"
@@ -87,6 +88,22 @@ namespace geolio::test
             const Eigen::Map<const sh4::Coefficients> q(result.data() + 9 * i);
             EXPECT_LT((q - sh4::frame(R)).norm(), 1e-4);
         }
+    }
+
+    /// Compare every cell with an independent ZYZ solve using Chen's Fortran energies.
+    TEST(SHFrameField, ChenDeformedCubeReference) {
+        GEO::Mesh mesh;
+        cube(mesh, Eigen::Matrix3d::Identity());
+        mesh.vertices.point(0) += GEO::vec3(-.08, .03, .04);
+        mesh.vertices.point(7) += GEO::vec3(.07, .05, -.06);
+        SphericalHarmonicsFrameField field(mesh);
+        std::vector<double> cells(field.value_count());
+        field.compute(cells.data());
+        check_sh_reference("chen_face.txt", cells, 1e-5, 5e-6);
+
+        field.discretization = SphericalHarmonicsFrameField::Discretization::CellBased;
+        field.compute(cells.data());
+        check_sh_reference("chen_cell.txt", cells, 1e-5, 5e-6);
     }
 
     /// @brief Compare the projected cell initialization to a small dense reference system.

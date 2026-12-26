@@ -1,6 +1,7 @@
 #include <geolio/directional/algohex_sh_frame_field.h>
 #include <geolio/directional/spherical_harmonics.h>
 #include "sh_frame_field_visualization.h"
+#include "sh_reference.h"
 #include <gtest/gtest.h>
 #include <algorithm>
 #include <array>
@@ -70,6 +71,50 @@ namespace geolio::test
             const Eigen::Map<const sh4::Coefficients> q(vertices.data() + 9 * v);
             EXPECT_LT((q * std::sqrt(12.) - sh4::frame(rotation)).norm(), 1e-6);
         }
+    }
+
+    /// Compare native unit SH blocks before and after AlgoHex's local refinement.
+    TEST(AlgoHexSH, UpstreamRoundedGridReference) {
+        GEO::Mesh mesh;
+        make_grid(mesh, Eigen::Matrix3d::Identity(), true);
+        AlgoHexSHFrameField field(mesh);
+        std::vector<double> vertices(9 * mesh.vertices.nb());
+        field.max_iterations = 0;
+        field.compute_vertices(vertices.data());
+        check_sh_reference("algohex_0.txt", vertices, .04, .015);
+
+        field.max_iterations = 8;
+        field.compute_vertices(vertices.data());
+        check_sh_reference("algohex_8.txt", vertices, .08, .03);
+    }
+
+    /// The 2016 example emits three axes per vertex. Compare unoriented axis sets
+    /// directly to allow equivalent signed permutations of the three columns.
+    TEST(AlgoHexSH, RayRotatedGridReference) {
+        GEO::Mesh mesh;
+        const Eigen::Matrix3d rotation =
+            Eigen::AngleAxisd(.48, Eigen::Vector3d(1., 3., 2.).normalized()).toRotationMatrix();
+        make_grid(mesh, rotation, false);
+        AlgoHexSHFrameField field(mesh);
+        field.max_iterations = 0;
+        std::vector<double> vertices(9 * mesh.vertices.nb());
+        field.compute_vertices(vertices.data());
+
+        std::ifstream input(std::string(TEST_DATA_PATH) + "sh_reference/ray_axes.txt");
+        ASSERT_TRUE(input);
+        for (const GEO::index_t v : mesh.vertices) {
+            const Eigen::Map<const sh4::Coefficients> q(vertices.data() + 9 * v);
+            const Eigen::Matrix3d axes = sh4::project(q);
+            Eigen::Matrix3d reference;
+            for (int j = 0; j < 9; ++j)
+                ASSERT_TRUE(input >> reference.data()[j]) << "Vertex " << v;
+            const Eigen::Matrix3d dots = (axes.transpose() * reference).cwiseAbs();
+            for (int i = 0; i < 3; ++i) {
+                EXPECT_NEAR(dots.row(i).maxCoeff(), 1., 2e-6) << "Vertex " << v;
+                EXPECT_NEAR(dots.col(i).maxCoeff(), 1., 2e-6) << "Vertex " << v;
+            }
+        }
+        EXPECT_TRUE((input >> std::ws).eof());
     }
 
     TEST(AlgoHexSH, RoundedGridIteration) {
