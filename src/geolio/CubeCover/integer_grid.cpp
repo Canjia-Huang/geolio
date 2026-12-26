@@ -177,6 +177,8 @@ namespace geolio
             if (scalar && mesh.cell_corners.nb() > std::numeric_limits<GEO::index_t>::max() / 3)
                 LOG::Fail(std::length_error("Too many UVW components"));
             Wireframe wire;
+            GEO::Attribute<GEO::index_t> vertex_cell(wire.mesh.vertices.attributes(), "cell_index");
+            GEO::Attribute<GEO::index_t> edge_cell(wire.mesh.edges.attributes(), "cell_index");
             GEO::index_t skipped = 0;
             for (const auto cell : mesh.cells) {
                 std::array<Sample, 4> tet;
@@ -210,7 +212,13 @@ namespace geolio
                     ++skipped;
                     continue;
                 }
+                const auto first_vertex = wire.mesh.vertices.nb();
+                const auto first_edge = wire.mesh.edges.nb();
                 wire.append(tet);
+                for (auto v = first_vertex; v < wire.mesh.vertices.nb(); ++v)
+                    vertex_cell[v] = cell;
+                for (auto e = first_edge; e < wire.mesh.edges.nb(); ++e)
+                    edge_cell[e] = cell;
             }
             if (skipped)
                 LOG::WARN("Skipped {} singular UVW charts in the integer grid preview.", skipped);

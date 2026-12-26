@@ -83,10 +83,17 @@ namespace geolio::test
             uvw[3 * mesh.cells.corner(1, i)] += 0.25;
         extract_integer_grid(mesh, uvw, wire);
         GEO::Attribute<GEO::index_t> grid(wire.vertices.attributes(), "is_grid_point");
+        GEO::Attribute<GEO::index_t> vertex_cell(wire.vertices.attributes(), "cell_index");
+        GEO::Attribute<GEO::index_t> edge_cell(wire.edges.attributes(), "cell_index");
+        for (const auto e : wire.edges) {
+            EXPECT_EQ(edge_cell[e], vertex_cell[wire.edges.vertex(e, 0)]);
+            EXPECT_EQ(edge_cell[e], vertex_cell[wire.edges.vertex(e, 1)]);
+        }
         int origins = 0, marked = 0, shifted = 0;
         for (const auto v : wire.vertices) {
             const auto& p = wire.vertices.point(v);
             if (GEO::length(p) < 1e-12) {
+                EXPECT_EQ(vertex_cell[v], grid[v] ? 0u : 1u);
                 ++origins;
                 marked += grid[v];
             }
@@ -143,11 +150,28 @@ namespace geolio::test
         }
     }
 
+    TEST_F(IntegerGridTest, SourceIndexSurvivesSkippedCell) {
+        mesh.vertices.create_vertex(GEO::vec3(0, 0, -1));
+        mesh.cells.create_tet(0, 2, 1, 4);
+        assign(1, 0);
+        for (GEO::index_t i = 0; i < 12; ++i)
+            uvw[i] = 0;
+        extract_integer_grid(mesh, uvw, wire);
+        ASSERT_EQ(wire.vertices.nb(), 4u);
+        ASSERT_EQ(wire.edges.nb(), 3u);
+        GEO::Attribute<GEO::index_t> vertex_cell(wire.vertices.attributes(), "cell_index");
+        GEO::Attribute<GEO::index_t> edge_cell(wire.edges.attributes(), "cell_index");
+        for (const auto v : wire.vertices) EXPECT_EQ(vertex_cell[v], 1u);
+        for (const auto e : wire.edges) EXPECT_EQ(edge_cell[e], 1u);
+    }
+
     TEST_F(IntegerGridTest, EmptyAndInvalidInput) {
         uvw.fill(0);
         extract_integer_grid(mesh, uvw, wire);
         EXPECT_EQ(wire.vertices.nb(), 0u);
         EXPECT_TRUE(wire.edges.attributes().is_defined("grid_axis"));
+        EXPECT_TRUE(GEO::Attribute<GEO::index_t>::is_defined(wire.vertices.attributes(), "cell_index", 1));
+        EXPECT_TRUE(GEO::Attribute<GEO::index_t>::is_defined(wire.edges.attributes(), "cell_index", 1));
         assign(0.1, 0.2);
         extract_integer_grid(mesh, uvw, wire);
         EXPECT_EQ(wire.edges.nb(), 0u);

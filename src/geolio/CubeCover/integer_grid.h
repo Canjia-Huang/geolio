@@ -12,12 +12,14 @@ namespace geolio {
      * Scalar GEO::index_t attributes:
      * - vertices.is_grid_point is 1 at integer triples, 0 at other clipping endpoints.
      * - edges.grid_axis is the varying local coordinate (0=U, 1=V, 2=W).
+     * - vertices.cell_index and edges.cell_index store the zero-based source
+     *   tetrahedron index, including on clipping endpoints and isolated points.
      * Lines split and share vertices at integer triples within one cell. No stitching
      * across cells, even on coincident faces: seamless transitions may have real
      * translations. Tangencies at integer triples are kept as isolated points.
      * UVW components within 1e-8 grid units of integers are snapped for display.
      * Reversed charts are supported. Numerically singular charts are skipped with
-     * a warning. An empty grid still has both attributes. For interactive use,
+     * a warning. An empty grid still has all four attributes. For interactive use,
      * each of the plane, line, vertex and edge counts is capped at 5,000,000.
      *
      * @throws std::invalid_argument On invalid domain, binding, alias or nonfinite input.
