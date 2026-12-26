@@ -14,7 +14,7 @@
 #include <geolio/geobox/application/directional/algohex_sh_frame_field_application.h>
 #include <geolio/geobox/application/directional/sh_frame_field_application.h>
 #ifdef GEOLIO_ENABLE_MIQ
-#include <geolio/geobox/application/mesh/mixed_integer_quadrangulation_application.h>
+#include <geolio/geobox/application/parametrization/mixed_integer_quadrangulation_application.h>
 #endif
 #include <geolio/geobox/object/directional_object.h>
 #include <geolio/geobox/object/mesh_object.h>

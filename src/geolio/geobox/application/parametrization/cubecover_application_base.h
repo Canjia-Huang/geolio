@@ -7,34 +7,53 @@
 #include <geolio/geobox/application/base_application.h>
 #include <algorithm>
 #include <cmath>
+#include <memory>
 #include <stdexcept>
 
-namespace geolio::geobox {
-    /// Fit cell-corner coordinates using a supplied cell frame field.
-    class CubeCoverApplication : public BaseApplication {
-    public:
-        explicit CubeCoverApplication(ApplicationObjects& objects)
-            : BaseApplication("CubeCover", objects) {
+namespace geolio::geobox
+{
+    /// Shared input selection, publication and wireframe display for volume integrators.
+    class CubeCoverApplicationBase : public BaseApplication {
+    protected:
+        CubeCoverApplicationBase(
+            const std::string& title,
+            ApplicationObjects& objects,
+            const std::string& attribute,
+            CubeCover::Mode mode
+            ) : BaseApplication(title, objects), attribute_(attribute), mode_(static_cast<int>(mode)) {
             menu_tooltip_ = "Compute grid-aligned UVW coordinates on a tetrahedral mesh.";
             references_ = {
                 {"CubeCover – Parameterization of 3D Volumes\nM. Nieser, U. Reitebuch and K. Polthier. "
                  "Computer Graphics Forum 30(5), 1397–1406, 2011.",
                  "DOI 10.1111/j.1467-8659.2011.02014.x", "https://doi.org/10.1111/j.1467-8659.2011.02014.x"}
             };
-            reference_note_ = "Fits UVW gradients using CubeCover equations (8)–(10). "
-                              "Requires three axes per tetrahedron. Integer rounding may invert cells.";
         }
 
-    protected:
+        /// Draw the sizing controls and any method-specific settings.
+        virtual void draw_settings() {
+            ImGui::InputDouble("Scale", &scale_, 0., 0., "%.8g");
+        }
+
+        /// Return null for valid settings or a user-facing error before solving.
+        [[nodiscard]] virtual const char* settings_error() const {
+            return std::isfinite(scale_) && scale_ > 0 ? nullptr : "Scale must be finite and positive.";
+        }
+
+        /// The returned solver borrows the private mesh and corner attribute for one solve.
+        [[nodiscard]] virtual std::unique_ptr<CubeCover> make_solver(
+            const GEO::Mesh& mesh,
+            GEO::Attribute<double>& uvw
+            ) const = 0;
+
         [[nodiscard]] static bool accepts(const GEO::Mesh& mesh) {
-            return mesh.vertices.dimension()==3 && mesh.vertices.nb() &&
+            return mesh.vertices.dimension() == 3 && mesh.vertices.nb() &&
                    mesh.cells.nb() && mesh.cells.are_simplices();
         }
 
         /// A frame has three XYZ axes on each cell of this exact mesh.
         [[nodiscard]] static bool compatible(const GEO::Mesh& mesh, const DirectionalObject& field) {
-            return field.attached_mesh()==&mesh && field.subelements()==GEO::MESH_CELLS &&
-                   field.vectors_nb_per_element()==3 && field.nb_frames()==mesh.cells.nb();
+            return field.attached_mesh() == &mesh && field.subelements() == GEO::MESH_CELLS &&
+                   field.vectors_nb_per_element() == 3 && field.nb_frames() == mesh.cells.nb();
         }
 
         void draw_window_contents() override {
@@ -52,39 +71,40 @@ namespace geolio::geobox {
             })) message_.clear();
             if (selected_field_.expired()) return;
 
-            ImGui::InputDouble("Scale", &scale_, 0., 0., "%.8g");
+            draw_settings();
             ImGui::Combo("Constraints", &mode_, "Seamless\0Grid automorphism\0Integer grid map\0");
-            if (mode_!=static_cast<int>(CubeCover::Mode::IntegerGridMap))
+            if (mode_ != static_cast<int>(CubeCover::Mode::IntegerGridMap))
                 ImGui::Checkbox("Align boundary", &align_boundary_);
             else
                 ImGui::TextWrapped("Boundary and singularities snap to the integer grid.");
 #if defined(GEOLIO_ENABLE_COMISO) && GEOLIO_ENABLE_COMISO
-            if (mode_!=static_cast<int>(CubeCover::Mode::Seamless))
+            if (mode_ != static_cast<int>(CubeCover::Mode::Seamless))
                 ImGui::Checkbox("CoMISo multiple rounding", &comiso_);
 #endif
-            ImGui::TextWrapped("Output: cell_corners.cubecover_uvw (replaced on success).");
+            ImGui::TextWrapped("Output: cell_corners.%s (replaced on success).", attribute_.c_str());
             ImGui::TextWrapped("New wireframe colored by edges.grid_axis (0 = U, 1 = V, 2 = W).");
-            const bool valid = std::isfinite(scale_) && scale_>0;
-            if (!valid) ImGui::TextWrapped("Scale must be finite and positive.");
-            ImGui::BeginDisabled(!valid);
-            if (ImGui::Button("Perform", ImVec2(-1,0))) perform(source);
+            const auto* error = settings_error();
+            if (error)
+                ImGui::TextWrapped("%s", error);
+            ImGui::BeginDisabled(error != nullptr);
+            if (ImGui::Button("Perform", ImVec2(-1, 0))) perform(source);
             ImGui::EndDisabled();
             if (!message_.empty()) ImGui::TextWrapped("%s", message_.c_str());
         }
 
         /// Prepare the grid before publishing either result. Keep local chart seams separate.
-        [[nodiscard]] static std::shared_ptr<MeshObject> make_grid(
+        [[nodiscard]] std::shared_ptr<MeshObject> make_grid(
             const GEO::Mesh& mesh,
             const GEO::Attribute<double>& uvw,
             const std::string& source_name
-            ) {
+            ) const {
             GEO::Mesh wireframe;
             extract_integer_grid(mesh, uvw, wireframe);
             if (wireframe.vertices.nb() == 0)
                 return nullptr;
 
             const auto grid = std::make_shared<MeshObject>(
-                result_name("CubeCover Grid", source_name), "", wireframe);
+                result_name(application_name_ + " Grid", source_name), "", wireframe);
             // A chart touching an integer triple may contribute only a point.
             const auto* attribute = wireframe.edges.nb() ? "edges.grid_axis" : "vertices.is_grid_point";
             if (!grid->display_attribute(attribute))
@@ -98,8 +118,12 @@ namespace geolio::geobox {
         /// Publish UVW to the source and add a separate visible wireframe to the scene.
         void perform(const std::shared_ptr<MeshObject>& source) {
             message_.clear();
-            if (!source || !accepts(source->mesh()) || !std::isfinite(scale_) || scale_<=0) {
-                message_ = "Select a tetrahedral mesh and a positive finite scale.";
+            if (!source || !accepts(source->mesh())) {
+                message_ = "Select a tetrahedral mesh.";
+                return;
+            }
+            if (const auto* error = settings_error()) {
+                message_ = error;
                 return;
             }
             const auto input = selected_field_.lock();
@@ -109,28 +133,27 @@ namespace geolio::geobox {
             }
 
             try {
-                constexpr auto name = "cubecover_uvw";
+                const auto& name = attribute_;
                 auto& attributes = source->mesh().cell_corners.attributes();
                 const bool exists = attributes.is_defined(name);
-                if (exists && !GEO::Attribute<double>::is_defined(attributes,name,3))
-                    LOG::Fail(std::invalid_argument("Incompatible cubecover_uvw attribute."));
+                if (exists && !GEO::Attribute<double>::is_defined(attributes, name, 3))
+                    LOG::Fail(std::invalid_argument("Incompatible " + name + " attribute."));
 
                 GEO::Mesh mesh;
-                mesh.copy(source->mesh(),false);
+                mesh.copy(source->mesh(), false);
                 mesh.vertices.set_double_precision();
                 GEO::Attribute<double> uvw;
-                uvw.create_vector_attribute(mesh.cell_corners.attributes(),name,3);
-                CubeCover solver(mesh,uvw);
-                solver.scale = scale_;
-                solver.mode = static_cast<CubeCover::Mode>(mode_);
-                solver.align_boundary = align_boundary_;
+                uvw.create_vector_attribute(mesh.cell_corners.attributes(), name, 3);
+                auto solver = make_solver(mesh, uvw);
+                solver->mode = static_cast<CubeCover::Mode>(mode_);
+                solver->align_boundary = align_boundary_;
 #if defined(GEOLIO_ENABLE_COMISO) && GEOLIO_ENABLE_COMISO
-                if (!comiso_) solver.integer_solver = CubeCover::IntegerSolver::EigenDirectRounding;
+                if (!comiso_) solver->integer_solver = CubeCover::IntegerSolver::EigenDirectRounding;
 #endif
-                solver.solve(input->vectors());
-                const auto invalid = solver.count_flipped_tets(true);
+                solver->solve(input->vectors());
+                const auto invalid = solver->count_flipped_tets(true);
                 const auto grid = make_grid(mesh, uvw, source->name());
-                auto summary = "Updated cubecover_uvw. Inverted or flat cells: " + std::to_string(invalid);
+                auto summary = "Updated " + name + ". Inverted or flat cells: " + std::to_string(invalid);
                 if (grid) {
                     summary += ". Grid edges: " + std::to_string(grid->mesh().edges.nb());
                     objects_.reserve(objects_.size() + 1);
@@ -139,9 +162,9 @@ namespace geolio::geobox {
                 }
 
                 GEO::Attribute<double> output;
-                if (exists) output.bind(attributes,name);
-                else output.create_vector_attribute(attributes,name,3);
-                std::copy_n(uvw.data(),std::size_t{3}*uvw.size(),output.data());
+                if (exists) output.bind(attributes, name);
+                else output.create_vector_attribute(attributes, name, 3);
+                std::copy_n(uvw.data(), std::size_t{3} * uvw.size(), output.data());
                 source->mesh_changed();
                 if (grid) {
                     objects_.push_back(grid);
@@ -159,7 +182,8 @@ namespace geolio::geobox {
         std::weak_ptr<DirectionalObject> selected_field_;
         std::string message_;
         double scale_ = 1.;
-        int mode_ = static_cast<int>(CubeCover::Mode::IntegerGridMap);
+        const std::string attribute_;
+        int mode_;
         bool align_boundary_ = false;
 #if defined(GEOLIO_ENABLE_COMISO) && GEOLIO_ENABLE_COMISO
         bool comiso_ = true;

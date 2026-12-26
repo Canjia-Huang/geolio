@@ -64,20 +64,26 @@ namespace geolio::test
         }
     }
 
-    struct CubeCoverPanel : geobox::CubeCoverApplication {
-        using CubeCoverApplication::CubeCoverApplication;
-        using CubeCoverApplication::accepts;
-        using CubeCoverApplication::draw_window_contents;
-        using CubeCoverApplication::message_;
-        using CubeCoverApplication::make_grid;
-        using CubeCoverApplication::mode_;
-        using CubeCoverApplication::perform;
-        using CubeCoverApplication::scale_;
-        using CubeCoverApplication::selected_field_;
-        using CubeCoverApplication::slider_width_;
+    template <class Application>
+    struct CoverPanel : Application {
+        using Application::Application;
+        using Application::accepts;
+        using Application::draw_window_contents;
+        using Application::message_;
+        using Application::make_grid;
+        using Application::mode_;
+        using Application::perform;
+        using Application::scale_;
+        using Application::selected_field_;
+        using Application::slider_width_;
     };
 
+    using CubeCoverPanel = CoverPanel<geobox::CubeCoverApplication>;
+    using AlgoHexCoverPanel = CoverPanel<geobox::AlgoHexCubeCoverApplication>;
+
     TEST(FrameFieldApplications, CubeCoverPreviewWithoutEdges) {
+        geobox::ApplicationObjects scene;
+        CubeCoverPanel panel(scene);
         const auto source = make_frame_source();
         const auto& mesh = source->mesh();
         GEO::Attribute<double> uvw;
@@ -90,43 +96,57 @@ namespace geolio::test
                     uvw[3 * mesh.cells.corner(t, i) + k] = 0.5 + 0.1 * p[k];
             }
         }
-        EXPECT_FALSE(CubeCoverPanel::make_grid(mesh, uvw, "empty"));
+        EXPECT_FALSE(panel.make_grid(mesh, uvw, "empty"));
         // Only the origin is integral. Every outgoing edge has three positive components.
         for (const auto t : mesh.cells)
             for (GEO::index_t k = 0; k < 3; ++k)
                 uvw[3 * mesh.cells.corner(t, 0) + k] = 0.;
-        const auto points = CubeCoverPanel::make_grid(mesh, uvw, "points");
+        const auto points = panel.make_grid(mesh, uvw, "points");
         ASSERT_TRUE(points);
         EXPECT_EQ(points->mesh().vertices.nb(), 2u);
         EXPECT_EQ(points->mesh().edges.nb(), 0u);
         EXPECT_EQ(points->displayed_attribute(), "vertices.is_grid_point");
     }
 
-    TEST(FrameFieldApplications, CubeCoverMeshMenuAndSuppliedFrames) {
+    TEST(FrameFieldApplications, ParametrizationMenu) {
         geobox::register_additional_Applications();
         geobox::ApplicationObjects scene;
-        bool registered = false;
-        for (const auto& entry : geobox::BaseApplicationRegistry::instance().entries())
-            if (entry.menu_path==std::vector<std::string>{"mesh"} &&
-                entry.creator(entry.menu_path,scene)->application_name()=="CubeCover") registered = true;
-        EXPECT_TRUE(registered);
+        std::set<std::string> expected{"CubeCover", "AlgoHex CubeCover"};
+#ifdef GEOLIO_ENABLE_MIQ
+        expected.insert("Mixed Integer Quadrangulation");
+#endif
+        for (const auto& entry : geobox::BaseApplicationRegistry::instance().entries()) {
+            const auto name = entry.creator(entry.menu_path, scene)->application_name();
+            if (name == "CubeCover" || name == "AlgoHex CubeCover" || name == "Mixed Integer Quadrangulation") {
+                EXPECT_EQ(entry.menu_path, std::vector<std::string>{"parametrization"}) << name;
+                EXPECT_EQ(expected.erase(name), 1u) << name;
+            }
+        }
+        EXPECT_TRUE(expected.empty());
+    }
 
+    template <class Panel>
+    void check_cover(
+        const char* attribute,
+        CubeCover::Mode default_mode
+        ) {
+        geobox::ApplicationObjects scene;
         const auto source = make_frame_source();
         const auto other = make_frame_source();
         auto& attributes = source->mesh().cell_corners.attributes();
         const auto field = std::make_shared<geobox::DirectionalObject>("unit","",3,
             std::vector<double>{1,0,0,0,1,0,0,0,1,1,0,0,0,1,0,0,0,1});
         scene = {source,other,field};
-        CubeCoverPanel panel(scene);
+        Panel panel(scene);
         EXPECT_FALSE(panel.accepts(make_frame_source(true)->mesh()));
-        EXPECT_EQ(panel.mode_,static_cast<int>(CubeCover::Mode::IntegerGridMap));
+        EXPECT_EQ(panel.mode_,static_cast<int>(default_mode));
         panel.perform(source);
-        EXPECT_FALSE(attributes.is_defined("cubecover_uvw"));
+        EXPECT_FALSE(attributes.is_defined(attribute));
         EXPECT_FALSE(panel.message_.empty());
         panel.selected_field_ = field;
         ASSERT_TRUE(field->attach_to(other,GEO::MESH_CELLS));
         panel.perform(source);
-        EXPECT_FALSE(attributes.is_defined("cubecover_uvw"));
+        EXPECT_FALSE(attributes.is_defined(attribute));
         ASSERT_TRUE(field->attach_to(source,GEO::MESH_CELLS));
         panel.mode_ = static_cast<int>(CubeCover::Mode::Seamless);
         panel.scale_ = 2;
@@ -140,15 +160,15 @@ namespace geolio::test
         const auto preview = std::dynamic_pointer_cast<geobox::MeshObject>(scene.back());
         EXPECT_TRUE(preview && preview->colormap_name() == "rainbow");
         library.set_colormaps({});
-        ASSERT_TRUE(GEO::Attribute<double>::is_defined(attributes,"cubecover_uvw",3)) << panel.message_;
-        GEO::Attribute<double> output(attributes,"cubecover_uvw");
+        ASSERT_TRUE(GEO::Attribute<double>::is_defined(attributes,attribute,3)) << panel.message_;
+        GEO::Attribute<double> output(attributes,attribute);
         EXPECT_NEAR(output[3]-output[0],2.,1e-12);
         EXPECT_NEAR(output[7]-output[1],2.,1e-12);
         EXPECT_NEAR(output[11]-output[2],2.,1e-12);
         ASSERT_EQ(scene.size(), 4u);
         const auto grid = std::dynamic_pointer_cast<geobox::MeshObject>(scene.back());
         ASSERT_TRUE(grid);
-        EXPECT_EQ(grid->name(), "CubeCover Grid (sample)");
+        EXPECT_EQ(grid->name(), panel.application_name() + " Grid (sample)");
         EXPECT_TRUE(grid->visible());
         EXPECT_FALSE(source->visible());
         EXPECT_FALSE(field->visible());
@@ -177,32 +197,12 @@ namespace geolio::test
         EXPECT_EQ(scene.back(), grid);
     }
 
-    TEST(FrameFieldApplications, AlgoHexCubeCoverCellCorners) {
-        struct Panel : geobox::AlgoHexCubeCoverApplication {
-            using AlgoHexCubeCoverApplication::AlgoHexCubeCoverApplication;
-            using AlgoHexCubeCoverApplication::perform;
-            using AlgoHexCubeCoverApplication::scale_;
-            using AlgoHexCubeCoverApplication::message_;
-        };
-        geobox::ApplicationObjects scene;
-        const auto source = make_frame_source();
-        Panel panel(scene);
-        auto& attributes = source->mesh().cell_corners.attributes();
-        geobox::DirectionalObject bad("zero","",3,std::vector<double>(18,0));
-        ASSERT_TRUE(bad.attach_to(source,GEO::MESH_CELLS));
-        panel.perform(bad);
-        EXPECT_FALSE(attributes.is_defined("algohex_uvw"));
-        EXPECT_FALSE(panel.message_.empty());
-        geobox::DirectionalObject good("unit","",3,{1,0,0,0,1,0,0,0,1,1,0,0,0,1,0,0,0,1});
-        ASSERT_TRUE(good.attach_to(source,GEO::MESH_CELLS));
-        panel.scale_ = 2;
-        panel.perform(good);
-        ASSERT_TRUE(GEO::Attribute<double>::is_defined(attributes,"algohex_uvw",3)) << panel.message_;
-        GEO::Attribute<double> uvw(attributes,"algohex_uvw");
-        EXPECT_NEAR(uvw[3]-uvw[0],2,1e-10);
-        const double saved = uvw[3];
-        panel.perform(bad);
-        EXPECT_EQ(uvw[3],saved);
+    TEST(FrameFieldApplications, CubeCoverSuppliedFrames) {
+        check_cover<CubeCoverPanel>("cubecover_uvw", CubeCover::Mode::IntegerGridMap);
+    }
+
+    TEST(FrameFieldApplications, AlgoHexCubeCoverSuppliedFrames) {
+        check_cover<AlgoHexCoverPanel>("algohex_uvw", CubeCover::Mode::Seamless);
     }
 
     TEST(FrameFieldApplications, RegisteredInDirectionalMenu) {
@@ -214,7 +214,7 @@ namespace geolio::test
                 names.insert(entry.creator(entry.menu_path, scene)->application_name());
         }
         for (const auto* name : {"Geogram Frame Field", "Curvature Frame Field", "SH Frame Field", "AlgoHex SH Frame Field",
-                                 "AlgoHex CubeCover", "Streamline Tracing"})
+                                 "Streamline Tracing"})
             EXPECT_TRUE(names.contains(name)) << name;
     }
 
@@ -256,14 +256,20 @@ namespace geolio::test
         FramePanel<geobox::AlgoHexSHFrameFieldApplication> algohex(scene);
         CubeCoverPanel cover(scene);
         // With no field the selector hint must be the last item, with no controls below.
-        ImGui::NewFrame();
-        ImGui::SetNextWindowSize(ImVec2(480,580));
-        ImGui::Begin(cover.application_name().c_str());
-        cover.slider_width_ = 180;
-        cover.draw_window_contents();
-        EXPECT_EQ(ImGui::GetItemRectSize().x, ImGui::CalcTextSize("No `Field` object available.").x);
-        ImGui::End();
-        ImGui::EndFrame();
+        AlgoHexCoverPanel algohex_cover(scene);
+        const auto check_missing_field = [](auto& panel) {
+            ImGui::NewFrame();
+            ImGui::SetNextWindowSize(ImVec2(480,580));
+            ImGui::Begin(panel.application_name().c_str());
+            panel.slider_width_ = 180;
+            panel.draw_window_contents();
+            EXPECT_EQ(ImGui::GetItemRectSize().x, ImGui::CalcTextSize("No `Field` object available.").x);
+            ImGui::End();
+            ImGui::EndFrame();
+        };
+        check_missing_field(cover);
+        check_missing_field(algohex_cover);
+        EXPECT_FALSE(source->mesh().cell_corners.attributes().is_defined("algohex_uvw"));
         EXPECT_FALSE(source->mesh().cell_corners.attributes().is_defined("cubecover_uvw"));
         click_perform(smooth);
         EXPECT_EQ(scene.back()->name(), "SH Frame Field (sample)");
@@ -271,6 +277,12 @@ namespace geolio::test
         cover.mode_ = static_cast<int>(CubeCover::Mode::Seamless);
         cover.scale_ = 3.;
         click_perform(cover);
+        EXPECT_EQ(scene.back()->name(), "CubeCover Grid (sample)");
+        algohex_cover.scale_ = 3.;
+        click_perform(algohex_cover);
+        EXPECT_EQ(scene.back()->name(), "AlgoHex CubeCover Grid (sample)");
+        EXPECT_TRUE(GEO::Attribute<double>::is_defined(
+            source->mesh().cell_corners.attributes(), "algohex_uvw", 3)) << algohex_cover.message_;
         EXPECT_TRUE(GEO::Attribute<double>::is_defined(
             source->mesh().cell_corners.attributes(),"cubecover_uvw",3)) << cover.message_;
         EXPECT_EQ(source->mesh().cells.tet_adjacent(0,3),GEO::NO_CELL);
