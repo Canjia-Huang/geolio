@@ -1,11 +1,11 @@
 #include <geolio/directional/algohex_sh_cross_frame_field.h>
 #include <geolio/directional/spherical_harmonics.h>
+#include "sh_frame_field_visualization.h"
 #include <gtest/gtest.h>
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <set>
-#include <string>
 #include <vector>
 
 namespace geolio::test
@@ -13,7 +13,7 @@ namespace geolio::test
     /**
      * @brief Subdivide eight cubes along matching diagonals, optionally rounding their exterior.
      */
-    static void make_grid(GEO::Mesh& mesh, const Eigen::Matrix3d& rotation, bool round) {
+    static void make_grid(GEO::Mesh& mesh, const Eigen::Matrix3d& rotation, const bool round) {
         for (int i = 0; i < 27; ++i) {
             Eigen::Vector3d point(i % 3 - 1, i / 3 % 3 - 1, i / 9 - 1);
             if (round && i != 13)
@@ -83,8 +83,7 @@ namespace geolio::test
 
     TEST(AlgoHexSH, TetWildCellProjection) {
         GEO::Mesh mesh;
-        ASSERT_TRUE(mesh.load(std::string(TEST_DATA_PATH) + "tetwild_79851_out.vtk"));
-        mesh.cells.connect();
+        ASSERT_NO_FATAL_FAILURE(load_tetwild_mesh(mesh));
         AlgoHexSHCrossFrameField field(mesh);
         Eigen::Matrix<double, 9, Eigen::Dynamic> vertices(9, mesh.vertices.nb()), cells(9, mesh.cells.nb());
         field.compute_vertices(vertices.data());
@@ -96,6 +95,7 @@ namespace geolio::test
                 target += vertices.col(mesh.cells.vertex(c, i));
             EXPECT_LT((cells.col(c) - sh4::frame(sh4::project(target))).norm(), 1e-10);
         }
+        export_sh_frames(mesh, cells);
     }
 
     TEST(AlgoHexSH, InvalidInputs) {

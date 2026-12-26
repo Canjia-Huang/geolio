@@ -5,7 +5,7 @@
 #include <geolio/directional/sh_cross_frame_field.h>
 #include <geolio/directional/spherical_harmonics.h>
 #include <geogram/mesh/mesh_geometry.h>
-#include <geogram/points/nn_search.h>
+#include "sh_frame_field_visualization.h"
 #include <Eigen/Cholesky>
 #include <gtest/gtest.h>
 #include "../utils.h"
@@ -286,17 +286,11 @@ namespace geolio::test
     }
 
     /**
-     * @brief Export one oriented hex per tetrahedron of the TetWild model.
-     * @details Cell c stores the SH coefficients of input tetrahedron c.
-     *          The two faces normal to local axis i share the frame_axis label i.
-     *          Axis labels are local to each cube, with no matching across cells.
+     * @brief Solve the selected SH discretization on the TetWild fixture and export its frames.
      */
     static void export_tetwild_frames(const SphericalHarmonicsCrossFrameField::Discretization mode) {
         GEO::Mesh mesh;
-        ASSERT_TRUE(mesh.load(std::string(TEST_DATA_PATH) + "tetwild_79851_out.vtk"));
-        ASSERT_TRUE(mesh.cells.are_simplices());
-        ASSERT_EQ(mesh.cells.nb(), 123u);
-        mesh.cells.connect();
+        ASSERT_NO_FATAL_FAILURE(load_tetwild_mesh(mesh));
 
         if (mode == SphericalHarmonicsCrossFrameField::Discretization::FaceBased) {
             // Three near-coplanar tets in this fixture make the CR system ill-conditioned.
@@ -326,95 +320,13 @@ namespace geolio::test
             ASSERT_TRUE(mesh.save(get_current_test_name() + "_input.geogram"));
         }
 
-        const GEO::index_t count = mesh.cells.nb();
-        GEO::Mesh frames;
-        frames.vertices.create_vertices(8 * count);
-        frames.cells.create_hexes(count);
-        GEO::Attribute<GEO::index_t> frame_axis(frames.cell_facets.attributes(), "frame_axis");
-        GEO::Attribute<double> coefficients;
-        coefficients.create_vector_attribute(frames.cells.attributes(), "sh_coefficients", 9);
+        Eigen::Matrix<double, 9, Eigen::Dynamic> cells(9, mesh.cells.nb());
         SphericalHarmonicsCrossFrameField field(mesh);
         field.discretization = mode;
         if (mode == SphericalHarmonicsCrossFrameField::Discretization::CellBased)
             field.initial_weight = field.alignment_weight;
-        field.compute(coefficients.data());
-
-        Eigen::Matrix<double, 3, Eigen::Dynamic> centers(3, count);
-        for (const GEO::index_t c : mesh.cells) {
-            const GEO::vec3 center = GEO::Geom::mesh_tet_center(mesh, c);
-            centers.col(c) << center.x, center.y, center.z;
-        }
-
-        const GEO::NearestNeighborSearch_var search = GEO::NearestNeighborSearch::create(3);
-        search->set_points(count, centers.data());
-        for (const GEO::index_t c : mesh.cells) {
-            GEO::index_t neighbors[2];
-            double squared_distances[2];
-            search->get_nearest_neighbors(2, centers.col(c).data(), neighbors, squared_distances);
-            ASSERT_GT(squared_distances[1], 0.);
-            const double half_edge = std::sqrt(squared_distances[1] / 3.);
-
-            const Eigen::Map<const sh4::Coefficients> q(coefficients.data() + 9 * c);
-            ASSERT_TRUE(q.allFinite());
-            EXPECT_NEAR(q.squaredNorm(), 12., 1e-10);
-            const Eigen::Matrix3d rotation = sh4::project(q);
-
-            // Geogram numbers corners by the x, y and z bits of the local index.
-            for (GEO::index_t lv = 0; lv < 8; ++lv) {
-                const Eigen::Vector3d signs(lv & 1 ? 1. : -1., lv & 2 ? 1. : -1., lv & 4 ? 1. : -1.);
-                const Eigen::Vector3d point = centers.col(c) + half_edge * (rotation * signs);
-                const GEO::index_t v = 8 * c + lv;
-                frames.vertices.point(v) = GEO::vec3(point.x(), point.y(), point.z());
-                frames.cells.set_vertex(c, lv, v);
-            }
-
-            // Geogram orders hex facets as -X, +X, -Y, +Y, -Z, +Z.
-            for (GEO::index_t lf = 0; lf < frames.cells.nb_facets(c); ++lf)
-                frame_axis[frames.cells.facet(c, lf)] = lf / 2;
-        }
-
-        const std::string filename = get_current_test_name() + ".geogram";
-        ASSERT_TRUE(frames.save(filename));
-
-        // Check the saved geometry independently of the projection's choice
-        // among the 24 equivalent rotations.
-        GEO::Mesh saved;
-        ASSERT_TRUE(saved.load(filename));
-        ASSERT_EQ(saved.cells.nb(), count);
-        ASSERT_EQ(saved.vertices.nb(), 8 * count);
-        GEO::Attribute<GEO::index_t> stored_axis;
-        ASSERT_TRUE(stored_axis.bind_if_is_defined(saved.cell_facets.attributes(), "frame_axis"));
-        ASSERT_EQ(stored_axis.dimension(), 1u);
-        GEO::Attribute<double> stored;
-        ASSERT_TRUE(stored.bind_if_is_defined(saved.cells.attributes(), "sh_coefficients"));
-        ASSERT_EQ(stored.dimension(), 9u);
-        for (const GEO::index_t c : saved.cells) {
-            ASSERT_EQ(saved.cells.type(c), GEO::MESH_HEX);
-            const GEO::vec3 center = GEO::Geom::mesh_cell_center(saved, c);
-            EXPECT_LT((Eigen::Vector3d(center.x, center.y, center.z) - centers.col(c)).norm(), 1e-10);
-
-            Eigen::Matrix3d axes;
-            for (GEO::index_t i = 0; i < 3; ++i) {
-                const GEO::vec3 edge = saved.cells.point(c, 1u << i) - saved.cells.point(c, 0);
-                axes.col(i) = Eigen::Vector3d(edge.x, edge.y, edge.z).normalized();
-            }
-            EXPECT_NEAR(axes.determinant(), 1., 1e-10);
-
-            std::array<GEO::index_t, 3> occurrences{};
-            for (GEO::index_t lf = 0; lf < saved.cells.nb_facets(c); ++lf) {
-                const GEO::index_t axis = stored_axis[saved.cells.facet(c, lf)];
-                ASSERT_LT(axis, 3u);
-                ++occurrences[axis];
-                const GEO::vec3 normal = GEO::normalize(GEO::mesh_cell_facet_normal(saved, c, lf));
-                const Eigen::Vector3d direction(normal.x, normal.y, normal.z);
-                EXPECT_NEAR(std::abs(direction.dot(axes.col(axis))), 1., 1e-10);
-            }
-            for (const GEO::index_t frequency : occurrences)
-                EXPECT_EQ(frequency, 2u);
-
-            const Eigen::Map<const sh4::Coefficients> q(stored.data() + 9 * c);
-            EXPECT_LT((sh4::frame(axes) - q).norm(), 1e-8);
-        }
+        field.compute(cells.data());
+        export_sh_frames(mesh, cells);
     }
 
     TEST(SHFrameField, TetWildHexFrames) {
