@@ -3,6 +3,14 @@
 Apply these conventions to future changes in this repository, including tests.
 Follow the surrounding module's formatting and preserve existing caller contracts.
 
+## Solver refactoring
+
+- Preserve numerical results across structural changes. Update header guards,
+  includes, callers, Geobox registrations, tests and documentation together.
+  Check CMake discovery and search for stale names.
+- Share a solver base only for common output semantics and operations. Keep
+  distinct methods accessible without running a solver whose output is discarded.
+
 ## Mesh data and storage
 
 - Prefer a borrowed `const GEO::Mesh&` and Geogram's existing topology and adjacency.
@@ -41,12 +49,67 @@ Follow the surrounding module's formatting and preserve existing caller contract
   layout, preconditions, lifetimes and exceptions where relevant. Separate logical
   steps with blank lines and explain non-obvious mathematical choices.
 
+## Published methods and reference results
+
+- For paper-based algorithms, give the full citation in the relevant Doxygen
+  documentation. Include authors, title, venue, year, volume and issue where
+  applicable, article or pages, and DOI or stable link. Identify the equations or
+  algorithm steps used when they clarify a numerical choice.
+- Distinguish the paper, supplementary examples, software releases and upstream
+  implementations. Record the version or commit and explain relevant differences
+  in discretization, constraints, normalization, optimization and output location.
+  When original code is provided, inspect it and run it on a shared case if possible.
+- Add small, independently generated reference fixtures for numerical algorithms.
+  Follow `tests/data/sh_reference/README.md` for provenance, inputs, parameters,
+  regeneration instructions and error bounds. Keep offline generators separate
+  from the normal test build. Never use the solver under test as its own reference.
+- Compare equivalent quantities in matching element order, basis and units. Use
+  exact comparisons for unchanged deterministic results where feasible. For
+  different numerical methods, justify tolerances and check both aggregate and
+  worst-element errors. State explicitly when only local formulas, a reconstructed
+  objective or a subset of the upstream pipeline could be verified.
+
+## Geobox applications
+
+- Register each distinct method with a descriptive menu name. Keep hover text
+  focused on purpose. For published methods use the shared `BaseApplication`
+  references section above the mesh selector, with publication links and a short
+  note identifying the implemented variant. Keep it visible before selection.
+- Match the solver's parameter defaults and valid ranges. Filter compatible meshes
+  and prepare missing adjacency or borders on a copy when the source must stay
+  unchanged. Attach results to the original mesh on the correct element domain.
+  A failed solve must leave the scene intact and show a useful error.
+- Test menu registration, parameter paths and output attachment. Use headless
+  ImGui tests for panel behavior and distinguish them from visual inspection.
+
+## Directional module
+
+- Use `frame_field` and `FrameField` in solver and application names. Preserve
+  published titles verbatim. Keep the Geogram smooth field and the independent
+  curvature-weighted principal directions as separate applications.
+- Both SH solvers share `SHFrameFieldBase`. Per cell, `compute()` writes nine
+  degree-four coefficients in order m = -4,...,4 with norm sqrt(12).
+  `compute_frames()` writes three XYZ axes for display and tracing. AlgoHex
+  `compute_vertices()` writes unit-norm SH blocks per vertex. Compare frames
+  modulo equivalent signed axis permutations.
+- Keep curvature metrics based on unscaled magnitudes. Test surface, volume,
+  missing-cell fallback and autoscale behavior when changing this path.
+- The fixed-mesh AlgoHex solver deliberately defers `split_for_dof`. Retain the
+  actionable TODO and one warning per solve when candidates exist. Do not silently
+  refine the input or change its indexing.
+- For multi-axis streamlines, choose one random valid signed direction per seed.
+  Project surface candidates onto the tangent plane before selection. Continue
+  along the closest heading across axis permutations and sign changes. Preserve
+  the orientation of single-vector fields. Test these properties rather than a
+  particular random path.
+
 ## Diagnostics and verification
 
 - Use `assert` for expected internal invariants. Validate external inputs, output
   bindings, size limits and numerical failures in release builds. Report errors at
   their origin with `LOG::ERROR` or recoverable issues with `LOG::WARN`. Preserve
-  the module's failure contract and avoid duplicate logging.
+  the module's failure contract and avoid duplicate logging. Use `LOG::Fail`
+  where an error must be logged and thrown at the same call site.
 - Add focused tests for mathematical invariants, invalid inputs and output formats.
   Run the affected module's tests and report the configurations actually verified.
   Document non-obvious CMake ordering dependencies next to the relevant statements.
