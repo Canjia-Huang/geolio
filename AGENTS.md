@@ -35,6 +35,22 @@ Follow the surrounding module's formatting and preserve existing caller contract
 
 ## C++ style and APIs
 
+- Follow existing project-authored code when formatting C++ and tests. Use
+  `src/geolio/mesh/mesh_operations.h`, `src/geolio/mesh/tet_operations.cpp` and
+  `src/geolio/io/hexex_io.cpp` as references. Prefer these over earlier
+  assistant-generated files when the styles differ.
+- Indent each scope by four spaces, including namespace bodies. Put the opening
+  namespace brace on the next line. Keep opening braces for classes, functions
+  and control statements on the same line as the preceding declaration or
+  condition. Align access labels with the class declaration.
+- For multiline function signatures, break after the opening parenthesis
+  and indent each parameter one level, one per line. Avoid aligning parameters
+  under the opening parenthesis. In declarations, keep `);` on the last
+  parameter line. In definitions, put `) {` on its own line at the parameter
+  indentation. Indent the body one level from the function name.
+- Use a space after commas and around binary operators. Keep reference and
+  pointer markers with the type, as in `const GEO::Mesh& mesh`.
+
 - Use descriptive names and fully qualified types in implementation and test code.
   Avoid local type and namespace abbreviations. Put tests in `geolio::test`.
 - Use `GEO::index_t` for nonnegative mesh indices and counts. Use specific sentinels
