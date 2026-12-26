@@ -16,7 +16,14 @@ namespace geolio::geobox
         explicit MixedIntegerQuadratulationApplication(ApplicationObjects& objects)
             : BaseApplication("mixed integer quadrangulation", objects)
         {
-            menu_tooltip_ = "`[Bommes2009] Mixed-integer quadrangulation` interface";
+            menu_tooltip_ = "Compute a quad-aligned UV parameterization of a triangle mesh.";
+            references_ = {
+                {"Mixed-Integer Quadrangulation\n"
+                 "David Bommes, Henrik Zimmer and Leif Kobbelt. ACM TOG 28(3), Article 77, 2009.",
+                 "DOI 10.1145/1531326.1531383", "https://doi.org/10.1145/1531326.1531383"}
+            };
+            reference_note_ = "The libigl/CoMISo implementation uses a supplied frame field or computes "
+                              "a 4-RoSy cross field to guide the UV grid.";
         }
 
     protected:

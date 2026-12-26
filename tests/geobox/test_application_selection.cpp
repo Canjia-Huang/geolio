@@ -10,6 +10,11 @@
 #include <geogram/mesh/mesh.h>
 #include <geogram_gfx/third_party/imgui/imgui.h>
 #include <geolio/geobox/application/base_application.h>
+#include <geolio/geobox/application/directional/algohex_sh_frame_field_application.h>
+#include <geolio/geobox/application/directional/sh_frame_field_application.h>
+#ifdef GEOLIO_ENABLE_MIQ
+#include <geolio/geobox/application/mesh/mixed_integer_quadrangulation_application.h>
+#endif
 #include <geolio/geobox/object/directional_object.h>
 #include <geolio/geobox/object/mesh_object.h>
 
@@ -155,6 +160,47 @@ namespace geolio::test
         }
 
     };
+
+    namespace
+    {
+        template <class Application>
+        class ReferencePanel : public Application {
+        public:
+            using Application::Application;
+            using Application::menu_tooltip_;
+            using Application::window_visible_;
+        };
+    }
+
+    /// Citations are visible before mesh selection, even with an empty scene.
+    TEST_F(ApplicationSelectionTest, ReferencesPrecedeMeshPicker) {
+        geobox::ApplicationObjects scene;
+        const auto check = [](auto& panel, const char* title, const char* doi) {
+            EXPECT_FALSE(panel.menu_tooltip_.empty());
+            EXPECT_EQ(panel.menu_tooltip_.find(title), std::string::npos);
+            EXPECT_EQ(panel.menu_tooltip_.find(doi), std::string::npos);
+            panel.window_visible_ = true;
+            ImGui::NewFrame();
+            testing::internal::CaptureStdout();
+            ImGui::LogToTTY();
+            panel.draw_window();
+            ImGui::LogFinish();
+            const auto text = testing::internal::GetCapturedStdout();
+            ImGui::EndFrame();
+            ASSERT_NE(text.find("No `Mesh` object available."), std::string::npos) << text;
+            EXPECT_LT(text.find("References"), text.find(title));
+            EXPECT_LT(text.find(title), text.find(doi));
+            EXPECT_LT(text.find(doi), text.find("No `Mesh` object available."));
+        };
+        ReferencePanel<geobox::SphericalHarmonicsFrameFieldApplication> sh(scene);
+        check(sh, "Boundary Aligned Smooth 3D Cross-Frame Field", "10.1145/2024156.2024177");
+        ReferencePanel<geobox::AlgoHexSHFrameFieldApplication> algohex(scene);
+        check(algohex, "Practical 3D Frame Field Generation", "10.1145/2980179.2982408");
+#ifdef GEOLIO_ENABLE_MIQ
+        ReferencePanel<geobox::MixedIntegerQuadratulationApplication> miq(scene);
+        check(miq, "Mixed-Integer Quadrangulation", "10.1145/1531326.1531383");
+#endif
+    }
 
     /**
      * @brief A single candidate is selected automatically, so that an

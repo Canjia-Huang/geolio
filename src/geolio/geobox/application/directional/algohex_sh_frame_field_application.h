@@ -10,7 +10,16 @@ namespace geolio::geobox
     public:
         explicit AlgoHexSHFrameFieldApplication(ApplicationObjects& objects)
             : FrameFieldApplicationBase("AlgoHex SH frame field", objects, Input::Tetrahedra) {
-            menu_tooltip_ = "Generate a feature-aligned vertex field and optionally project it to cells.";
+            menu_tooltip_ = "Generate feature-aligned frames on tetrahedral mesh vertices or cells.";
+            references_ = {
+                {"On Smooth 3D Frame Field Design\nNicolas Ray and Dmitry Sokolov, 2015.",
+                 "arXiv 1507.03351", "https://arxiv.org/abs/1507.03351"},
+                {"Practical 3D Frame Field Generation\n"
+                 "Nicolas Ray, Dmitry Sokolov and Bruno Lévy. ACM TOG 35(6), Article 233, 2016.",
+                 "DOI 10.1145/2980179.2982408", "https://doi.org/10.1145/2980179.2982408"}
+            };
+            reference_note_ = "This solver adapts AlgoHex's vertex initialization and local optimization. "
+                              "It skips mesh refinement and meshability repair.";
         }
 
     protected:

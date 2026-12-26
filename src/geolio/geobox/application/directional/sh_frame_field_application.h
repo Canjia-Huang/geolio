@@ -9,7 +9,14 @@ namespace geolio::geobox
     public:
         explicit SphericalHarmonicsFrameFieldApplication(ApplicationObjects& objects)
             : FrameFieldApplicationBase("SH frame field", objects, Input::Tetrahedra) {
-            menu_tooltip_ = "Generate boundary-aligned frames with spherical harmonics.";
+            menu_tooltip_ = "Generate boundary-aligned frames on a tetrahedral mesh.";
+            references_ = {
+                {"Boundary Aligned Smooth 3D Cross-Frame Field\n"
+                 "Jin Huang, Yiying Tong, Hongyu Wei and Hujun Bao. ACM TOG 30(6), Article 143, 2011.",
+                 "DOI 10.1145/2024156.2024177", "https://doi.org/10.1145/2024156.2024177"}
+            };
+            reference_note_ = "Face-based uses the paper's shared face unknowns. Cell-based adapts "
+                              "Jiong Chen's 2017 software release, 3D Cross Field Generation.";
         }
 
     protected:
