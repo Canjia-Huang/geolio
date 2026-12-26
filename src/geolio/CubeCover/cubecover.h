@@ -4,7 +4,6 @@
 //
 #ifndef GEOLIO_CUBECOVER_H
 #define GEOLIO_CUBECOVER_H
-#include <cassert>
 #include <span>
 #include <geogram/mesh/mesh.h>
 
@@ -13,8 +12,14 @@ namespace geolio
     /**
      * @brief Computes a piecewise affine UVW parameterization of a tetrahedral mesh.
      *
-     * Implements the frame-guided parameterization of Nieser, Reitebuch and Polthier,
-     * *CubeCover – Parameterization of 3D Volumes* (2011), Sections 3.1 and 3.2.
+     * M. Nieser, U. Reitebuch and K. Polthier, *CubeCover – Parameterization of
+     * 3D Volumes*, Computer Graphics Forum 30(5), 1397–1406, 2011, Sections 3.1–3.2.
+     * https://doi.org/10.1111/j.1467-8659.2011.02014.x
+     *
+     * The fit uses the 24 proper cube rotations. Sparse substitution eliminates
+     * the equalities in Eq. (10) before an LDLT solve. Integer rounding is
+     * heuristic and may collapse or invert cells. Hex extraction is separate.
+     *
      * Each tetrahedron has a local chart. Across an interior face, neighboring charts
      * differ by a cube rotation and a constant translation. A geometric vertex can
      * therefore have different UVW coordinates in different cells.
@@ -35,17 +40,9 @@ namespace geolio
          *                         Corner c stores its UVW triple starting at scalar index 3*c.
          * @pre Both arguments must outlive this instance. Keep the attribute bound to
          *      the same mesh throughout its lifetime.
+         * @throws std::invalid_argument For an invalid domain or output binding.
          */
-        CubeCover(
-            const GEO::Mesh& mesh,
-            GEO::Attribute<double>& mesh_cc_uvw
-            ) : mesh_(mesh), mesh_cc_uvw_(mesh_cc_uvw)
-        {
-            assert(mesh_.cells.are_simplices());
-            assert(mesh_cc_uvw_.is_bound());
-            assert(mesh_cc_uvw_.dimension() == 3);
-            assert(mesh_cc_uvw_.size() == mesh_.cell_corners.nb());
-        }
+        CubeCover(const GEO::Mesh& mesh, GEO::Attribute<double>& mesh_cc_uvw);
 
         /// Allows derived integrators to release their own mesh attributes.
         virtual ~CubeCover() = default;
@@ -74,7 +71,7 @@ namespace geolio
 
         /**
          * @brief Fits a frame field stored as a Geogram cell attribute.
-         * @param[in] frames Bound nine-component attribute with one row-major frame per cell.
+         * @param[in] frames Nine-component attribute on this mesh’s cells, one row-major frame per cell.
          * @throws std::invalid_argument If the attribute or parameterization inputs are invalid.
          * @throws std::runtime_error If the solve or residual checks fail.
          * @see solve(std::span<const double>)
@@ -154,11 +151,16 @@ namespace geolio
         [[nodiscard]] double parametrization_rms_error(const GEO::Attribute<double>& frames) const;
         /// @}
 
-        /// Positive finite multiplier of target gradients. For unit frames, spacing is 1/scale.
+        /// Positive gradient multiplier, default 1. Unit frames give grid spacing 1/scale in mesh units.
         double scale = 1.0;
         /**
-         * @brief Nested constraints in Fig. 2 of Brückler et al. (2022),
-         * Volume Parametrization Quantization for Hexahedral Meshing.
+         * @brief Nested constraints from Fig. 2 of H. Brückler, D. Bommes and
+         * M. Campen, *Volume Parametrization Quantization for Hexahedral Meshing*,
+         * ACM Transactions on Graphics 41(4), Article 60, 2022.
+         * https://doi.org/10.1145/3528223.3530123
+         *
+         * These modes specify target constraints only. The quantization
+         * algorithm of Brückler et al. is separate from this solver.
          * All modes use the 24 orientation-preserving cube rotations.
          */
         enum class Mode {
@@ -178,6 +180,7 @@ namespace geolio
 #endif
         };
 
+        /// Defaults to CoMISo when enabled by CMake, otherwise EigenDirectRounding.
         /// Ignored for Seamless and systems without independent integer variables.
 #if defined(GEOLIO_ENABLE_COMISO) && GEOLIO_ENABLE_COMISO
         IntegerSolver integer_solver = IntegerSolver::CoMISo;
@@ -200,7 +203,7 @@ namespace geolio
 
         /**
          * @brief Lets field-specific subclasses supply discrete constraints.
-         * @return Borrowed scalar cell-facet attributes valid throughout this solve.
+         * @return Scalar attributes on this mesh’s cell facets, borrowed throughout this solve.
          *         The default implementation infers both from the input.
          */
         [[nodiscard]] virtual FacetConstraints facet_constraints() const { return {}; }

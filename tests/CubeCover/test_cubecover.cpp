@@ -10,6 +10,7 @@
 #include <spdlog/spdlog.h>
 #include <algorithm>
 #include <array>
+#include <fstream>
 #include <initializer_list>
 #include <cmath>
 #include <limits>
@@ -17,6 +18,19 @@
 #include <set>
 
 namespace geolio::test {
+    /// Supplies test constraints directly, independently of SCOF field generation.
+    class PrescribedCubeCover final : public geolio::CubeCover {
+    public:
+        using geolio::CubeCover::CubeCover;
+        GEO::Attribute<GEO::index_t> matching;
+        GEO::Attribute<GEO::signed_index_t> axes;
+
+    private:
+        [[nodiscard]] FacetConstraints facet_constraints() const override {
+            return {matching.is_bound() ? &matching : nullptr, axes.is_bound() ? &axes : nullptr};
+        }
+    };
+
     struct CubeCoverTest : testing::Test {
         GEO::Mesh mesh;
         GEO::Attribute<double> out;
@@ -41,6 +55,14 @@ namespace geolio::test {
             for (GEO::index_t i=0; i<6; ++i) mesh.cells.create_tet(0,ring[i],ring[i+1],7);
             setup();
         }
+        /// Installs a solver whose facet attributes the test can bind explicitly.
+        [[nodiscard]] PrescribedCubeCover& use_prescribed_constraints() {
+            auto prescribed = std::make_unique<PrescribedCubeCover>(mesh,out);
+            auto& instance = *prescribed;
+            solver = std::move(prescribed);
+            return instance;
+        }
+
         [[nodiscard]] geolio::SCOFCubeCover& use_scof() {
             auto scof = std::make_unique<geolio::SCOFCubeCover>(mesh,out);
             auto& instance = *scof;
@@ -173,10 +195,11 @@ namespace geolio::test {
         EXPECT_THROW(geolio::SCOFCubeCover(mesh,out),std::logic_error);
     }
 
-    // Re-enable the disabled SCOF tests when construction is supported.
-    TEST_F(CubeCoverTest, DISABLED_ExplicitBoundaryWithFreeInteriorVariables) {
+    TEST_F(CubeCoverTest, ExplicitBoundaryWithFreeInteriorVariables) {
         tet();
-        auto& axes = use_scof().boundary_axes();
+        auto& axes = use_prescribed_constraints().axes;
+        axes.bind(mesh.cell_facets.attributes(),"test_axes");
+        axes.fill(-1);
         EXPECT_EQ(axes.size(),mesh.cell_facets.nb());
         EXPECT_EQ(axes[0],-1);
         EXPECT_THROW(run(),std::invalid_argument);
@@ -220,12 +243,13 @@ namespace geolio::test {
         EXPECT_LT(rms_error(),1e-10);
     }
 
-    TEST_F(CubeCoverTest, DISABLED_SingularEdgeAndInverseMatching) {
+    TEST_F(CubeCoverTest, SingularEdgeAndInverseMatching) {
         for (const GEO::vec3& p : {GEO::vec3(0,0,0),GEO::vec3(0,0,1),GEO::vec3(1,0,0),GEO::vec3(0,1,0),GEO::vec3(-1,0,0),GEO::vec3(0,-1,0)})
             mesh.vertices.create_vertex(p);
         for (GEO::index_t i=0; i<4; ++i) mesh.cells.create_tet(0,1,i+2,2+(i+1)%4);
         setup();
-        auto& matching = use_scof().matchings();
+        auto& matching = use_prescribed_constraints().matching;
+        matching.bind(mesh.cell_facets.attributes(),"test_matching");
         solver->mode = geolio::CubeCover::Mode::Seamless;
         matching.fill(0);
         const auto seam = [this](const GEO::index_t t) {
@@ -264,7 +288,7 @@ namespace geolio::test {
     // Three triangular prisms meet at the vertical edge (3,7). Their developed
     // cross section spans three quadrants with outer corners (+/-0.6,+/-0.6).
     // The last sector closes onto the first by a positive quarter turn.
-    TEST_F(CubeCoverTest, DISABLED_FigureTwoTransitionAndSingularityConstraints) {
+    TEST_F(CubeCoverTest, FigureTwoTransitionAndSingularityConstraints) {
         for (const double z : {0.,1.}) {
             for (const GEO::vec3& p : {GEO::vec3(1,0,z),GEO::vec3(0,1,z),GEO::vec3(-1,-1,z),GEO::vec3(0,0,z)})
                 mesh.vertices.create_vertex(p);
@@ -285,7 +309,8 @@ namespace geolio::test {
             {1.2,-0.6,0, 0,0.6,0, 0,0,1},
             {0.6,0,0, -0.6,1.2,0, 0,0,1}
         };
-        auto& matching = use_scof().matchings();
+        auto& matching = use_prescribed_constraints().matching;
+        matching.bind(mesh.cell_facets.attributes(),"test_matching");
         matching.fill(0);
         GEO::index_t ccw = GEO::NO_INDEX, cw = GEO::NO_INDEX;
         for (GEO::index_t i=0; i<24; ++i) {
@@ -391,6 +416,45 @@ namespace geolio::test {
         EXPECT_TRUE(entries[2].starts_with("error SCOFCubeCover is not implemented yet"));
     }
 
+    TEST_F(CubeCoverTest, RejectForeignAttributesWithIdenticalSizes) {
+        tet();
+        GEO::Mesh other;
+        other.copy(mesh);
+        GEO::Attribute<double> foreign_output;
+        foreign_output.create_vector_attribute(other.cell_corners.attributes(),"foreign",3);
+        foreign_output.fill(42);
+        EXPECT_THROW(geolio::CubeCover(mesh,foreign_output),std::invalid_argument);
+
+        GEO::Attribute<double> field;
+        field.create_vector_attribute(other.cells.attributes(),"field",9);
+        std::copy(frames.begin(),frames.end(),field.data());
+        out.fill(17);
+        EXPECT_THROW(solver->solve(field),std::invalid_argument);
+        EXPECT_THROW((void)solver->parametrization_energy(field),std::invalid_argument);
+
+        auto& axes = use_prescribed_constraints().axes;
+        axes.bind(other.cell_facets.attributes(),"axes");
+        axes.fill(0);
+        EXPECT_THROW(run(),std::invalid_argument);
+        for (GEO::index_t i=0; i<3*out.size(); ++i) EXPECT_EQ(out[i],17);
+
+        solver = std::make_unique<geolio::CubeCover>(mesh,out);
+        out.unbind();
+        out.bind(other.cell_corners.attributes(),"foreign");
+        EXPECT_THROW(run(),std::invalid_argument);
+        for (GEO::index_t i=0; i<3*out.size(); ++i) EXPECT_EQ(foreign_output[i],42);
+        out.unbind();
+    }
+
+    TEST_F(CubeCoverTest, RejectInvalidConstruction) {
+        GEO::Attribute<double> unbound;
+        EXPECT_THROW(geolio::CubeCover(mesh,unbound),std::invalid_argument);
+        tet();
+        EXPECT_THROW(geolio::CubeCover(mesh,unbound),std::invalid_argument);
+        GEO::Attribute<double> scalar(mesh.cell_corners.attributes(),"scalar");
+        EXPECT_THROW(geolio::CubeCover(mesh,scalar),std::invalid_argument);
+    }
+
     TEST_F(CubeCoverTest, RejectMalformedFieldWithoutWriting) {
         tet();
         out[0] = 123;
@@ -421,9 +485,11 @@ namespace geolio::test {
         EXPECT_THROW(run(),std::invalid_argument);
     }
 
-    TEST_F(CubeCoverTest, DISABLED_RejectInvalidSCOFBoundaryAxes) {
+    TEST_F(CubeCoverTest, RejectInvalidBoundaryAxes) {
         tet();
-        auto& axes = use_scof().boundary_axes();
+        auto& axes = use_prescribed_constraints().axes;
+        axes.bind(mesh.cell_facets.attributes(),"test_axes");
+        axes.fill(-1);
         axes.fill(3);
         EXPECT_THROW(run(),std::invalid_argument);
         axes.fill(-2);
@@ -472,6 +538,17 @@ namespace geolio::test {
         EXPECT_LT(GEO::length(uv(0,7)-uv(0,0)-GEO::vec3(0.5,1,1)),1e-10);
     }
 
+    TEST_F(CubeCoverTest, RejectNonfiniteMetaHexBeforeWriting) {
+        cube();
+        GEO::Mesh meta;
+        for (GEO::index_t i=0; i<8; ++i) meta.vertices.create_vertex(mesh.vertices.point(i));
+        meta.cells.create_hex(0,1,2,3,4,5,6,7);
+        meta.vertices.point(7).z = std::numeric_limits<double>::quiet_NaN();
+        out.fill(17);
+        EXPECT_THROW(solver->solve(meta),std::invalid_argument);
+        for (GEO::index_t i=0; i<3*out.size(); ++i) EXPECT_EQ(out[i],17);
+    }
+
     TEST_F(CubeCoverTest, OutOfMetaMesh) {
         tet();
         GEO::Mesh meta;
@@ -489,8 +566,31 @@ namespace geolio::test {
         solver->mode = geolio::CubeCover::Mode::Seamless;
         frames[9] = 3;
         run();
-        EXPECT_NEAR(rms_error(),std::sqrt(0.75),1e-10);
-        for (const GEO::index_t t : {0,1}) EXPECT_NEAR(uv(t,1).x-uv(t,0).x,2.5,1e-10);
+        // Eq. (8) on the common face gives (s-1)^2/6 + (s-3)^2/2.
+        // Its minimizer s=5/2 gives E=1/2. Both normal gradients stay at 1.
+        // Subtract each chart origin to remove its arbitrary translation.
+        constexpr double tolerance = 1e-12; // Unit-scale coordinates and a small double LDLT solve.
+        EXPECT_NEAR(solver->parametrization_energy(frames),0.5,tolerance);
+        EXPECT_NEAR(rms_error(),std::sqrt(0.75),tolerance);
+        std::ifstream reference(std::string(TEST_DATA_PATH)+"cubecover_reference/weighted.txt");
+        ASSERT_TRUE(reference.is_open());
+        double sum_squared = 0;
+        double max_error = 0;
+        for (const GEO::index_t t : mesh.cells) {
+            for (GEO::index_t i=0; i<4; ++i) {
+                const GEO::index_t v = mesh.cells.vertex(t,i);
+                GEO::vec3 expected;
+                ASSERT_TRUE(reference >> expected.x >> expected.y >> expected.z);
+                const double error = GEO::length(uv(t,v)-uv(t,0)-expected);
+                ASSERT_TRUE(std::isfinite(error));
+                sum_squared += error*error;
+                max_error = std::max(max_error,error);
+            }
+        }
+        std::string extra;
+        EXPECT_FALSE(reference >> extra);
+        EXPECT_LT(std::sqrt(sum_squared/mesh.cell_corners.nb()),tolerance);
+        EXPECT_LT(max_error,tolerance);
     }
 
     TEST_F(CubeCoverTest, RotatedMetaCharts) {
@@ -554,6 +654,7 @@ namespace geolio::test {
         EXPECT_NEAR(other.min_jacobian_determinant(),1,1e-10);
     }
 
+    // TODO: Re-enable SCOF attribute lifecycle tests once construction is supported.
     TEST_F(CubeCoverTest, DISABLED_IndependentFacetAttributesAndVirtualDestruction) {
         cube();
         auto& manager = mesh.cell_facets.attributes();
@@ -605,7 +706,7 @@ namespace geolio::test {
         EXPECT_EQ(facet_attributes(),initial);
     }
 
-    TEST_F(CubeCoverTest, DISABLED_PrescribedMatchingOverridesMetaMeshAndAttributeFrames) {
+    TEST_F(CubeCoverTest, PrescribedMatchingOverridesMetaMeshAndAttributeFrames) {
         cube();
         GEO::Mesh meta;
         for (GEO::index_t i=0; i<8; ++i) meta.vertices.create_vertex(mesh.vertices.point(i));
@@ -613,7 +714,9 @@ namespace geolio::test {
         GEO::Attribute<double> field;
         field.create_vector_attribute(mesh.cells.attributes(),"frames",9);
         std::copy(frames.begin(),frames.end(),field.data());
-        auto& matching = use_scof().matchings();
+        auto& matching = use_prescribed_constraints().matching;
+        matching.bind(mesh.cell_facets.attributes(),"test_matching");
+        matching.fill(GEO::NO_INDEX);
         EXPECT_THROW(solver->solve(meta),std::invalid_argument);
         EXPECT_THROW(solver->solve(field),std::invalid_argument);
         matching.fill(0);
