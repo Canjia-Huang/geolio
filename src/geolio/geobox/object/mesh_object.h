@@ -395,6 +395,11 @@ namespace geolio::geobox
         void set_vertices_visible(const bool visible) {
             show_vertices_ = visible;
         }
+        /// Set the marker diameter in model units, including for a single isolated point.
+        void set_vertex_marker_size(const float diameter) {
+            if (diameter > 0.0f) vertices_size_ = diameter;
+        }
+
         [[nodiscard]] bool vertices_visible() const { return show_vertices_; }
 
         /**

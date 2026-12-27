@@ -22,6 +22,7 @@
 #include "directional/curvature_frame_field_application.h"
 #include "directional/sh_frame_field_application.h"
 #include "directional/algohex_sh_frame_field_application.h"
+#include "directional/field_singularities_application.h"
 #include "directional/streamline_tracing_application.h"
 #include "attributes/attribute_manager_application.h"
 #ifdef GEOLIO_ENABLE_MIQ
@@ -62,6 +63,7 @@ namespace geolio::geobox
         geolio_register_BaseApplication_creator(CurvatureFrameFieldApplication,          "directional");
         geolio_register_BaseApplication_creator(SphericalHarmonicsFrameFieldApplication, "directional");
         geolio_register_BaseApplication_creator(AlgoHexSHFrameFieldApplication,          "directional");
+        geolio_register_BaseApplication_creator(FieldSingularitiesApplication,          "directional");
         geolio_register_BaseApplication_creator(StreamlineTracingApplication,            "directional");
         geolio_register_BaseApplication_creator(CentroidalVoronoiTesselationApplication, "points");
         geolio_register_BaseApplication_creator(RestrictedVoronoiDiagramApplication,     "points");

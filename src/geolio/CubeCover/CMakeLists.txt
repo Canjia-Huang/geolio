@@ -1,1 +1,1 @@
-geolio_add_module(CubeCover DEPENDS common)
+geolio_add_module(CubeCover DEPENDS common directional)

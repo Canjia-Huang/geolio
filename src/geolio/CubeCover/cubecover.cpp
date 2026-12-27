@@ -3,6 +3,7 @@
 // Copyright (c) 2026 Graphics@XMU (https://graphics.xmu.edu.cn). All rights reserved.
 //
 #include "cubecover_problem.h"
+#include <geolio/directional/frame_matching.h>
 #include <geolio/common/log.h>
 #include <geolio/common/octahedral_rotations.h>
 #include <Eigen/Dense>
@@ -59,51 +60,6 @@ namespace geolio {
                     r(i,j) = OCTAHEDRAL_ROTATIONS_3D[id](i,j);
             return r;
         }
-
-        /**
-         * @brief Finds the best discrete rotation between two frames.
-         * @param[in] a Source gradient rows.
-         * @param[in] b Target gradient rows.
-         * @return The cube rotation R minimizing the Frobenius norm of R*a - b.
-         */
-        [[nodiscard]] Eigen::Matrix3d closest(const Eigen::Matrix3d& a, const Eigen::Matrix3d& b) {
-            Eigen::Matrix3d best = Eigen::Matrix3d::Identity();
-            double score = std::numeric_limits<double>::infinity();
-            for (GEO::index_t i=0; i<OCTAHEDRAL_ROTATIONS_3D.size(); ++i) {
-                const Eigen::Matrix3d r = rotation(i);
-                const double d = (r*a-b).squaredNorm();
-                if (d < score) {
-                    best = r;
-                    score = d;
-                }
-            }
-            return best;
-        }
-
-        /// Incidences and chart transition of a triangular face.
-        struct Face {
-            GEO::index_t a = GEO::NO_FACET, b = GEO::NO_FACET; // directed facet ids
-            Eigen::Matrix3d r = Eigen::Matrix3d::Identity();
-            bool tree = false;
-
-            /**
-             * @brief Orients the face rotation for traversal from an incident cell.
-             * @param[in] cell Source tetrahedron of an interior face.
-             * @return Rotation from @p cell to its neighbor.
-             */
-            [[nodiscard]] Eigen::Matrix3d from(const GEO::index_t cell) const {
-                if (a/4 == cell) return r;
-                return r.transpose();
-            }
-            /**
-             * @brief Crosses an interior face.
-             * @param[in] cell Either incident tetrahedron.
-             * @return The opposite tetrahedron index.
-             */
-            [[nodiscard]] constexpr GEO::index_t other(const GEO::index_t cell) const noexcept {
-                return a/4 == cell ? b/4 : a/4;
-            }
-        };
 
         /**
          * @brief Accumulates a sparse coefficient and prunes near-zero entries.
@@ -480,8 +436,6 @@ namespace geolio {
         };
 
         std::vector<Problem::Tet> tets(n);
-        std::map<std::array<GEO::index_t, 3>,Face> faces;
-        std::map<std::array<GEO::index_t, 2>,std::vector<GEO::index_t>> stars;
         double volume = 0;
         for (GEO::index_t t=0; t<n; ++t) {
             auto& tet = tets[t];
@@ -498,24 +452,12 @@ namespace geolio {
             volume += tet.volume;
             tet.grad.rightCols<3>() = e.inverse().transpose();
             tet.grad.col(0) = -tet.grad.rightCols<3>().rowwise().sum();
-
-            for (GEO::index_t i=0; i<4; ++i) {
-                std::array<GEO::index_t, 3> tri;
-                for (GEO::index_t j=0; j<3; ++j) tri[j] = cells.facet_vertex(t,i,j);
-                std::sort(tri.begin(),tri.end());
-                auto& f = faces[tri];
-                require(f.b==GEO::NO_FACET,"Non-manifold face");
-                (f.a==GEO::NO_FACET ? f.a : f.b) = cells.facet(t,i);
-
-                for (GEO::index_t j=0; j<i; ++j) {
-                    std::array<GEO::index_t, 2> edge{cells.vertex(t,i),cells.vertex(t,j)};
-                    std::sort(edge.begin(),edge.end());
-                    stars[edge].push_back(t);
-                }
-            }
         }
 
-        std::vector<std::vector<Face*>> adj(n);
+        FrameMatching matching(mesh_);
+        auto& faces = matching.faces;
+        const auto& stars = matching.stars;
+        const auto& adj = matching.adjacency;
         std::vector<std::map<GEO::index_t, double>> constraints;
         // 0: continuous, 1: transition translation, 2: grid-aligned coordinate.
         // Retain gap variables during elimination even in the continuous solve.
@@ -537,10 +479,8 @@ namespace geolio {
                     if (owner[a]!=owner[b])
                         f.r = rotation(meta_rotation(*meta,owner[a],owner[b],tets[a].frame,tets[b].frame));
                 } else {
-                    f.r = closest(tets[a].frame,tets[b].frame);
+                    f.r = FrameMatching::closest(tets[a].frame, tets[b].frame);
                 }
-                adj[a].push_back(&f);
-                adj[b].push_back(&f);
             } else if (snap_grid || align_boundary) {
                 GEO::index_t k;
                 if (!boundary_axes) {
@@ -570,42 +510,11 @@ namespace geolio {
         // Walk each edge link once. A path is a boundary link, a cycle carries
         // the holonomy of Eq. (5). Transport its fixed axis to each local chart.
         for (const auto& [edge,star] : stars) {
-            const auto contains = [&cells, &edge](const GEO::index_t t) {
-                for (const GEO::index_t v : edge) {
-                    GEO::index_t j=0;
-                    while (j<4 && cells.vertex(t,j)!=v) ++j;
-                    if (j==4) return false;
-                }
-                return true;
-            };
-
-            std::map<GEO::index_t,Eigen::Matrix3d> transport;
-            std::queue<GEO::index_t> queue;
-            queue.push(star.front());
-            transport[star.front()] = Eigen::Matrix3d::Identity();
-            Eigen::Matrix3d loop = Eigen::Matrix3d::Identity();
-            while (!queue.empty()) {
-                const GEO::index_t t = queue.front();
-                queue.pop();
-                for (const auto* const f : adj[t]) {
-                    const GEO::index_t u = f->other(t);
-                    if (!contains(u)) continue;
-                    const Eigen::Matrix3d next = f->from(t)*transport[t];
-                    if (transport.emplace(u,next).second) queue.push(u);
-                    else if (next!=transport[u]) loop = transport[u].transpose()*next;
-                }
-            }
-
-            require(transport.size()==star.size(),"Disconnected edge link");
-            if (loop==Eigen::Matrix3d::Identity()) {
-                if (collect_edges && star.size()>=3) {
-                    // A closed link has exactly two neighbors per incident tet.
-                    GEO::index_t degree_sum = 0;
-                    for (const auto t : star)
-                        for (const auto* f : adj[t])
-                            if (contains(f->other(t))) ++degree_sum;
-                    if (degree_sum==2*star.size()) regular_edges.push_back(edge);
-                }
+            const auto link = matching.link(edge, star);
+            const auto& loop = link.loop;
+            if (loop == Eigen::Matrix3d::Identity()) {
+                if (collect_edges && link.closed && star.size() >= 3)
+                    regular_edges.push_back(edge);
                 continue;
             }
             ++singular_edges;
@@ -616,7 +525,7 @@ namespace geolio {
             // Holonomy fixes the edge direction in every mode. Integer gaps
             // alone may leave its two transverse coordinates half-integral.
             if (!snap_grid && !align_singular_edges) continue;
-            for (const auto& [t,r] : transport)
+            for (const auto& [t, r] : link.transport)
                 for (GEO::index_t k=0; k<3; ++k) if (r(k,axis)==0)
                     for (const GEO::index_t v : edge) priority[dof(t,v,k)] = 2;
         }

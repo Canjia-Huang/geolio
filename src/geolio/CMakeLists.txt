@@ -32,8 +32,8 @@ target_include_directories(${CURRENT_LIB_NAME}
 # whether it is built (currently only MIQ, gated by GEOLIO_ENABLE_COMISO); a
 # disabled module simply does not register a target.
 add_subdirectory(common)
-add_subdirectory(CubeCover)
 add_subdirectory(directional)
+add_subdirectory(CubeCover) # Reuses directional frame matching and edge holonomy.
 add_subdirectory(mesh) # Required before high_order, local_operation_optimization and motorcycle.
 add_subdirectory(geogram_plus)
 add_subdirectory(high_order)

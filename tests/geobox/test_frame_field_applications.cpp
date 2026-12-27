@@ -1,6 +1,8 @@
 #include <geolio/geobox/application/register_applications.h>
 #include <gtest/gtest.h>
 #include <set>
+#include <numbers>
+#include <cmath>
 
 namespace geolio::test
 {
@@ -205,6 +207,85 @@ namespace geolio::test
         check_cover<AlgoHexCoverPanel>("algohex_uvw", CubeCover::Mode::Seamless);
     }
 
+    TEST(FrameFieldApplications, SingularitiesUseAttachedFieldsAndDisplayIndices) {
+        struct Panel : geobox::FieldSingularitiesApplication {
+            using FieldSingularitiesApplication::FieldSingularitiesApplication;
+            using FieldSingularitiesApplication::perform;
+            using FieldSingularitiesApplication::selected_field_;
+            using FieldSingularitiesApplication::message_;
+        };
+        for (const bool volume : {false, true}) {
+            GEO::Mesh mesh;
+            mesh.vertices.create_vertex(GEO::vec3(0, 0, 0));
+            mesh.vertices.create_vertex(GEO::vec3(1, 0, 0));
+            mesh.vertices.create_vertex(GEO::vec3(0, 1, 0));
+            mesh.vertices.create_vertex(GEO::vec3(-1, 0, 0));
+            mesh.vertices.create_vertex(GEO::vec3(0, -1, 0));
+            if (volume) mesh.vertices.create_vertex(GEO::vec3(0, 0, 1));
+            std::vector<double> vectors;
+            for (GEO::index_t i = 0; i < 4; ++i) {
+                const auto next = 1 + (i + 1) % 4;
+                if (volume) mesh.cells.create_tet(0, 5, i + 1, next);
+                else mesh.facets.create_triangle(0, i + 1, next);
+                const double angle = std::numbers::pi * i / 8;
+                const double x = std::cos(angle), y = std::sin(angle);
+                vectors.insert(vectors.end(), {x, y, 0});
+                if (volume) vectors.insert(vectors.end(), {-y, x, 0, 0, 0, 1});
+            }
+            const auto source = std::make_shared<geobox::MeshObject>("fan", "", mesh);
+            const auto other = std::make_shared<geobox::MeshObject>("other", "", mesh);
+            const auto field = std::make_shared<geobox::DirectionalObject>("turn", "", volume ? 3 : 1, vectors);
+            const auto domain = volume ? GEO::MESH_CELLS : GEO::MESH_FACETS;
+            geobox::ApplicationObjects scene{source, field};
+            Panel panel(scene);
+            panel.perform(source);
+            EXPECT_EQ(scene.size(), 2u);
+            ASSERT_TRUE(field->attach_to(other, domain));
+            panel.selected_field_ = field;
+            panel.perform(source);
+            EXPECT_EQ(scene.size(), 2u);
+            EXPECT_TRUE(source->visible());
+            std::vector<double> constant;
+            for (int i = 0; i < 4; ++i)
+                constant.insert(constant.end(), vectors.begin(), vectors.begin() + (volume ? 9 : 3));
+            const auto regular = std::make_shared<geobox::DirectionalObject>(
+                "constant", "", volume ? 3 : 1, constant);
+            ASSERT_TRUE(regular->attach_to(source, domain));
+            panel.selected_field_ = regular;
+            panel.perform(source);
+            EXPECT_EQ(scene.size(), 2u);
+            EXPECT_TRUE(source->visible());
+            EXPECT_TRUE(regular->visible());
+            EXPECT_EQ(panel.message_, "No interior singularities found.");
+            panel.selected_field_ = field;
+            ASSERT_TRUE(field->attach_to(source, domain));
+            panel.perform(source);
+            ASSERT_EQ(scene.size(), 3u) << panel.message_;
+            const auto result = std::dynamic_pointer_cast<geobox::MeshObject>(scene.back());
+            ASSERT_TRUE(result);
+            EXPECT_EQ(result->name(), volume ? "Singular Edges (fan)" : "Singular Points (fan)");
+            EXPECT_TRUE(result->visible());
+            EXPECT_EQ(result->painting_mode(), geobox::PaintingMode::ATTRIBUTE);
+            EXPECT_EQ(result->displayed_attribute(), volume ? "edges.singular_index" : "vertices.singular_index");
+            EXPECT_EQ(source->visible(), !volume);
+            EXPECT_FALSE(field->visible());
+            if (!volume) EXPECT_TRUE(result->vertices_visible());
+            auto& output = result->mesh();
+            EXPECT_EQ(output.vertices.nb(), volume ? 2u : 1u);
+            EXPECT_EQ(output.edges.nb(), volume ? 1u : 0u);
+            EXPECT_EQ(output.facets.nb(), 0u);
+            EXPECT_EQ(output.cells.nb(), 0u);
+            GEO::Attribute<double> index(volume ? output.edges.attributes() : output.vertices.attributes(),
+                                         "singular_index");
+            ASSERT_EQ(index.size(), 1u);
+            EXPECT_DOUBLE_EQ(index[0], 0.25);
+            GEO::Attribute<GEO::index_t> source_vertex(output.vertices.attributes(), "source_vertex");
+            EXPECT_EQ(source_vertex[0], 0u);
+            if (volume) EXPECT_EQ(source_vertex[1], 5u);
+            EXPECT_EQ(source->mesh().edges.nb(), 0u);
+        }
+    }
+
     TEST(FrameFieldApplications, RegisteredInDirectionalMenu) {
         geobox::register_additional_Applications();
         geobox::ApplicationObjects scene;
@@ -214,7 +295,7 @@ namespace geolio::test
                 names.insert(entry.creator(entry.menu_path, scene)->application_name());
         }
         for (const auto* name : {"Geogram Frame Field", "Curvature Frame Field", "SH Frame Field", "AlgoHex SH Frame Field",
-                                 "Streamline Tracing"})
+                                 "Field Singularities", "Streamline Tracing"})
             EXPECT_TRUE(names.contains(name)) << name;
     }
 
@@ -267,6 +348,13 @@ namespace geolio::test
             ImGui::End();
             ImGui::EndFrame();
         };
+        struct SingularitiesPanel : geobox::FieldSingularitiesApplication {
+            using FieldSingularitiesApplication::FieldSingularitiesApplication;
+            using FieldSingularitiesApplication::draw_window_contents;
+            using FieldSingularitiesApplication::slider_width_;
+        };
+        SingularitiesPanel singularities(scene);
+        check_missing_field(singularities);
         check_missing_field(cover);
         check_missing_field(algohex_cover);
         EXPECT_FALSE(source->mesh().cell_corners.attributes().is_defined("algohex_uvw"));
