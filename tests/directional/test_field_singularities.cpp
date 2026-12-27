@@ -62,6 +62,32 @@ namespace geolio::test
         EXPECT_EQ(mesh.edges.nb(), 0u);
     }
 
+    TEST(FieldSingularities, BoundarySectorIndices) {
+        // Successive right-angle sectors about the z-axis. Two sectors
+        // form a flat boundary even after independent chart relabeling.
+        for (const bool relabel : {false, true}) {
+            GEO::Mesh mesh;
+            mesh.vertices.create_vertex(GEO::vec3(0, 0, 0));
+            mesh.vertices.create_vertex(GEO::vec3(0, 0, 1));
+            mesh.vertices.create_vertex(GEO::vec3(1, 0, 0));
+            mesh.vertices.create_vertex(GEO::vec3(0, 1, 0));
+            mesh.vertices.create_vertex(GEO::vec3(-1, 0, 0));
+            mesh.vertices.create_vertex(GEO::vec3(0, -1, 0));
+            for (GEO::index_t count = 1; count <= 3; ++count) {
+                mesh.cells.create_tet(0, 1, count + 1, count + 2);
+                const auto frames = rotating_field(count, 0, relabel);
+                EXPECT_TRUE(frame_field_singularities(mesh, frames).empty());
+                double index = 0;
+                for (const auto& edge : frame_field_singularities(mesh, frames, true)) {
+                    EXPECT_TRUE(edge.is_boundary);
+                    EXPECT_NE(edge.index, 0);
+                    if (edge.vertices[0] == 0 && edge.vertices[1] == 1) index = edge.index;
+                }
+                EXPECT_DOUBLE_EQ(index, (2.0 - count) / 4);
+            }
+        }
+    }
+
     TEST(FieldSingularities, CurvatureOnClosedSurface) {
         // Euler characteristic 2, with identical angle defects pi/2 at all
         // eight cube corners. Each face cross follows its two coordinate axes.

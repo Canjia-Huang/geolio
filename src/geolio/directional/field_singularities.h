@@ -9,6 +9,7 @@ namespace geolio
     struct SingularEdge {
         std::array<GEO::index_t, 2> vertices;
         double index;
+        bool is_boundary = false;
     };
 
     struct SingularPoint {
@@ -17,17 +18,22 @@ namespace geolio
     };
 
     /**
-     * @brief Nonidentity holonomy on interior edges, in turns around the edge.
+     * @brief Signed frame singularities in turns around each edge.
      * @param mesh Borrowed tetrahedral mesh with XYZ coordinates.
      * @param frames Three consecutive XYZ axes per cell, right-handed and finite.
+     * @param include_boundary Also compare the closest signed frame axes of
+     * the two outward boundary normals after transport. A convex right-angle
+     * sector has index +1/4 and a reflex three-quarter sector has index -1/4.
      * @return Source vertex pairs with signed principal rotations (usually ±1/4).
      * Perpendicular rotation axes have no intrinsic sign and use positive magnitude.
      * Full turns are invisible to cube matching. This measures field rotation,
-     * not a repaired hex valence. Boundary links are excluded.
+     * not a repaired hex valence. Boundary links are excluded by default.
      * @throws std::invalid_argument For malformed geometry, topology or field.
      */
     [[nodiscard]] std::vector<SingularEdge> frame_field_singularities(
-        const GEO::Mesh& mesh, std::span<const double> frames);
+        const GEO::Mesh& mesh,
+        std::span<const double> frames,
+        bool include_boundary = false);
 
     /**
      * @brief Interior cross indices in turns on an oriented triangle surface.

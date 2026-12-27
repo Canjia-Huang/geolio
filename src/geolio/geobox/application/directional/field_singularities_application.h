@@ -7,7 +7,7 @@
 
 namespace geolio::geobox
 {
-    /// Extract indexed interior singularities without solving a parametrization.
+    /// Extract indexed singularities without solving a parametrization.
     class FieldSingularitiesApplication : public BaseApplication {
     public:
         explicit FieldSingularitiesApplication(ApplicationObjects& objects)
@@ -20,8 +20,8 @@ namespace geolio::geobox
                 {"Mixed-Integer Quadrangulation\nD. Bommes, H. Zimmer and L. Kobbelt. ACM TOG 28(3), Article 77, 2009.",
                  "DOI 10.1145/1531326.1531383", "https://doi.org/10.1145/1531326.1531383"}
             };
-            reference_note_ = "Interior links only. Indices are signed turns (1/4 = 90 degrees). "
-                              "Volume indices use the principal rotation. Surface crosses use the first tangent axis.";
+            reference_note_ = "Indices are signed turns (1/4 = 90 degrees). "
+                              "Boundary edges compare transported normal axes. Surface indices exclude boundary points.";
         }
 
     protected:
@@ -53,8 +53,12 @@ namespace geolio::geobox
             })) message_.clear();
             const auto field = selected_field_.lock();
             if (!field) return;
-            ImGui::TextUnformatted(field->subelements() == GEO::MESH_CELLS
-                ? "Output: edges.singular_index" : "Output: vertices.singular_index");
+            if (field->subelements() == GEO::MESH_CELLS) {
+                ImGui::Checkbox("Include boundary singular edges", &include_boundary_);
+                ImGui::TextWrapped("Output: edges.singular_index and edges.is_boundary (0 interior, 1 boundary).");
+            } else {
+                ImGui::TextUnformatted("Output: vertices.singular_index");
+            }
             if (ImGui::Button("Perform", ImVec2(-1, 0))) perform(source);
             if (!message_.empty()) ImGui::TextWrapped("%s", message_.c_str());
         }
@@ -81,13 +85,16 @@ namespace geolio::geobox
                     return id;
                 };
                 if (volume) {
-                    const auto edges = frame_field_singularities(mesh, field->vectors());
+                    const auto edges = frame_field_singularities(mesh, field->vectors(), include_boundary_);
+                    GEO::Attribute<GEO::index_t> boundary(result.edges.attributes(), "is_boundary");
                     std::vector<GEO::index_t> ids(mesh.vertices.nb(), GEO::NO_VERTEX);
                     for (const auto& edge : edges) {
                         const auto [a, b] = edge.vertices;
                         if (ids[a] == GEO::NO_VERTEX) ids[a] = add_vertex(a);
                         if (ids[b] == GEO::NO_VERTEX) ids[b] = add_vertex(b);
-                        index[result.edges.create_edge(ids[a], ids[b])] = edge.index;
+                        const auto id = result.edges.create_edge(ids[a], ids[b]);
+                        index[id] = edge.index;
+                        boundary[id] = edge.is_boundary ? 1 : 0;
                     }
                 } else {
                     const auto points = cross_field_singularities(mesh, field->vectors(), field->vectors_nb_per_element());
@@ -95,7 +102,7 @@ namespace geolio::geobox
                         index[add_vertex(point.vertex)] = point.index;
                 }
                 if (!result.vertices.nb()) {
-                    message_ = "No interior singularities found.";
+                    message_ = volume && include_boundary_ ? "No singularities found." : "No interior singularities found.";
                     return;
                 }
                 const auto name = result_name(volume ? "Singular Edges" : "Singular Points", source->name());
@@ -114,6 +121,7 @@ namespace geolio::geobox
 
         std::weak_ptr<MeshObject> selected_mesh_;
         std::weak_ptr<DirectionalObject> selected_field_;
+        bool include_boundary_ = true;
         std::string message_;
     };
 }

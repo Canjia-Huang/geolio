@@ -76,11 +76,75 @@ namespace geolio
             if (std::abs(alignment) < 1e-12) return rotation.angle() / turn;
             return std::copysign(rotation.angle() / turn, winding * alignment);
         }
+
+        /// Compare signed normal axes as in AlgoHex 27cd6e7,
+        /// SingularGraphExtraction::calculate_edge_valence (boundary branch).
+        /// Use CubeCover's row frames and index (2 - sector count)/4, rather
+        /// than AlgoHex's integer valence offset. No boundary mesh is required.
+        double boundary_index(
+            const GEO::Mesh& mesh,
+            const FrameMatching::Edge& edge,
+            const FrameMatching::Link& link,
+            const std::vector<Eigen::Matrix3d>& frames
+            ) {
+            const auto origin = point(mesh, edge[0]);
+            Eigen::Vector3d axis = (point(mesh, edge[1]) - origin).normalized();
+            // The vertices opposite the edge form a path of radial rays.
+            // Choose the first ray outside the second tet. Either ordering
+            // works for a singleton because the axis follows the traversal.
+            const auto opposite = [&](const GEO::index_t cell) {
+                std::array<GEO::index_t, 2> pair;
+                unsigned count = 0;
+                for (GEO::index_t j = 0; j < 4; ++j) {
+                    const auto v = mesh.cells.vertex(cell, j);
+                    if (v != edge[0] && v != edge[1]) pair[count++] = v;
+                }
+                return pair;
+            };
+            const auto first = link.transport.front().first;
+            auto [start, other] = opposite(first);
+            if (link.transport.size() > 1) {
+                const auto next = opposite(link.transport[1].first);
+                if (start == next[0] || start == next[1]) std::swap(start, other);
+            }
+            const auto radial = [&](const GEO::index_t v) -> Eigen::Vector3d {
+                return axis.cross(point(mesh, v) - origin).normalized();
+            };
+            if (axis.dot(radial(start).cross(radial(other))) < 0) axis = -axis;
+            const Eigen::Vector3d outward = -radial(start);
+            auto current = start;
+            double sector = 0;
+            Eigen::Vector3d normal = -outward;
+            for (const auto& step : link.transport) {
+                const auto pair = opposite(step.first);
+                current = pair[0] == current ? pair[1] : pair[0];
+                const auto next = radial(current);
+                sector += std::atan2(normal.cross(next).norm(), normal.dot(next));
+                normal = next;
+            }
+
+            const auto closest_axis = [&](const GEO::index_t cell, const Eigen::Vector3d& n) {
+                const Eigen::Vector3d scores = frames[cell].rowwise().normalized() * n;
+                Eigen::Index k;
+                scores.cwiseAbs().maxCoeff(&k);
+                Eigen::Vector3d result = Eigen::Vector3d::Zero();
+                result[k] = std::copysign(1., scores[k]);
+                return result;
+            };
+            const auto a = closest_axis(first, outward);
+            const auto& [last, transport] = link.transport.back();
+            const Eigen::Vector3d b = transport.transpose() * closest_axis(last, normal);
+            if (a == b) return 0.;
+            if (a == -b) return sector < std::numbers::pi ? 0.5 : -0.5;
+            const double sign = axis.dot(orientation(frames[first]) * b.cross(a));
+            return sign < -1e-12 ? -0.25 : 0.25;
+        }
     }
 
     std::vector<SingularEdge> frame_field_singularities(
         const GEO::Mesh& mesh,
-        const std::span<const double> frames
+        const std::span<const double> frames,
+        const bool include_boundary
         ) {
         if (mesh.vertices.dimension() != 3 || frames.size() != std::size_t{9} * mesh.cells.nb())
             LOG::Fail(std::invalid_argument("Expected three XYZ axes per tetrahedron"));
@@ -105,8 +169,12 @@ namespace geolio
         std::vector<SingularEdge> result;
         for (const auto& [edge, star] : matching.stars) {
             const auto link = matching.link(edge, star);
-            if (link.closed && link.loop != Eigen::Matrix3d::Identity())
+            if (link.closed && link.loop != Eigen::Matrix3d::Identity()) {
                 result.push_back({edge, signed_index(mesh, edge, link, rows)});
+            } else if (!link.closed && include_boundary) {
+                const double index = boundary_index(mesh, edge, link, rows);
+                if (index != 0.) result.push_back({edge, index, true});
+            }
         }
         return result;
     }

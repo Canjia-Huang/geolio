@@ -273,6 +273,7 @@ namespace geolio::test
             using FieldSingularitiesApplication::perform;
             using FieldSingularitiesApplication::selected_field_;
             using FieldSingularitiesApplication::message_;
+            using FieldSingularitiesApplication::include_boundary_;
         };
         for (const bool volume : {false, true}) {
             GEO::Mesh mesh;
@@ -311,6 +312,8 @@ namespace geolio::test
             const auto regular = std::make_shared<geobox::DirectionalObject>(
                 "constant", "", volume ? 3 : 1, constant);
             ASSERT_TRUE(regular->attach_to(source, domain));
+            EXPECT_TRUE(panel.include_boundary_);
+            panel.include_boundary_ = false;
             panel.selected_field_ = regular;
             panel.perform(source);
             EXPECT_EQ(scene.size(), 2u);
@@ -341,7 +344,29 @@ namespace geolio::test
             EXPECT_DOUBLE_EQ(index[0], 0.25);
             GEO::Attribute<GEO::index_t> source_vertex(output.vertices.attributes(), "source_vertex");
             EXPECT_EQ(source_vertex[0], 0u);
-            if (volume) EXPECT_EQ(source_vertex[1], 5u);
+            if (volume) {
+                EXPECT_EQ(source_vertex[1], 5u);
+                panel.include_boundary_ = true;
+                panel.perform(source);
+                ASSERT_EQ(scene.size(), 4u);
+                const auto combined = std::dynamic_pointer_cast<geobox::MeshObject>(scene.back());
+                ASSERT_TRUE(combined);
+                EXPECT_EQ(combined->displayed_attribute(), "edges.singular_index");
+                auto& edges = combined->mesh().edges;
+                ASSERT_GT(edges.nb(), 1u);
+                ASSERT_TRUE(GEO::Attribute<GEO::index_t>::is_defined(edges.attributes(), "is_boundary", 1));
+                GEO::Attribute<GEO::index_t> boundary(edges.attributes(), "is_boundary");
+                GEO::Attribute<double> values(edges.attributes(), "singular_index");
+                GEO::index_t interior = 0;
+                for (const auto e : edges) {
+                    EXPECT_LE(boundary[e], 1u);
+                    if (!boundary[e]) {
+                        ++interior;
+                        EXPECT_DOUBLE_EQ(values[e], 0.25);
+                    }
+                }
+                EXPECT_EQ(interior, 1u);
+            }
             EXPECT_EQ(source->mesh().edges.nb(), 0u);
         }
     }
