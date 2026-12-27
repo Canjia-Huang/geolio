@@ -1,8 +1,8 @@
 # Mixed-integer quadrangulation
 
-Use [mixed_integer_quadrangulation.h](mixed_integer_quadrangulation.h) for the
+Use [miq.h](miq.h) for the
 public solver. [miq_surface.h](miq_surface.h) defines the shared triangle cache.
-The older `miq.h` and `nrosy.h` includes remain available for compatibility.
+The cut-mesh parameterization is private to [miq.cpp](miq.cpp).
 
 ## Backend provenance
 
@@ -17,7 +17,7 @@ clean-up of the MIQ code itself is `75d60e40` (2018-10-24).
 
 | File | Upstream path | Contents |
 |------|---------------|----------|
-| `miq_parameterization.h`, `miq_parameterization.cpp` | `include/igl/copyleft/comiso/miq.{h,cpp}` | Mixed-integer quadrangulation (Bommes, Zimmer, Kobbelt, SIGGRAPH 2009): seam extraction from the singularities, Poisson solve for the parametrization, mixed-integer rounding and stiffening. Based on Nico Pietroni's reference implementation. |
+| `miq.cpp` | `include/igl/copyleft/comiso/miq.{h,cpp}` | Mixed-integer quadrangulation (Bommes, Zimmer, Kobbelt, SIGGRAPH 2009): seam extraction from the singularities, Poisson solve for the parametrization, mixed-integer rounding and stiffening. Based on Nico Pietroni's reference implementation. |
 | `nrosy_field.h`, `nrosy_field.cpp` | `include/igl/copyleft/comiso/nrosy.{h,cpp}` | N-RoSy field interpolation from a sparse set of face constraints, solved with CoMISo. Gives the 4-RoSy cross field consumed by `miq`. |
 
 Per-file copyright notices are the libigl ones (MIQ: Daniele Panozzo, Olga

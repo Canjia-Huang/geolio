@@ -6,6 +6,6 @@ geolio_add_module(CrossFieldMatching SOURCES cross_field_matching.cpp DEPENDS MI
 if(GEOLIO_ENABLE_COMISO)
     geolio_add_module(NRosy SOURCES nrosy_field.cpp DEPENDS MIQSurface)
     geolio_add_module(MIQ
-            SOURCES miq_parameterization.cpp mixed_integer_quadrangulation.cpp
+            SOURCES miq.cpp
             DEPENDS NRosy CrossFieldMatching)
 endif()
