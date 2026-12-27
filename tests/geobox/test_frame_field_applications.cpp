@@ -178,7 +178,7 @@ namespace geolio::test
         ASSERT_TRUE(cuts);
         EXPECT_EQ(cuts->mesh().facets.nb(), 1u);
         EXPECT_EQ(cuts->mesh().edges.nb(), 0u);
-        EXPECT_GT(cuts->surface_transparency(), 0.f);
+        EXPECT_FLOAT_EQ(cuts->surface_alpha(), 1.f);
         source->set_visible(true);
         uvw.destroy();
         panel.perform(source);

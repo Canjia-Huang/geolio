@@ -27,7 +27,6 @@ namespace geolio::geobox
             return nullptr;
 
         const auto grid = std::make_shared<MeshObject>(title, "", wireframe);
-        if (wireframe.facets.nb()) grid->set_surface_transparency(0.55f);
         // A chart touching an integer triple may contribute only a point.
         const auto* attribute = wireframe.edges.nb() ? "edges.grid_axis" : "vertices.is_grid_point";
         if (!grid->display_attribute(attribute))
