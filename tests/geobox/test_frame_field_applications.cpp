@@ -350,6 +350,10 @@ namespace geolio::test
             EXPECT_EQ(source_vertex[0], 0u);
             if (volume) {
                 EXPECT_EQ(source_vertex[1], 5u);
+                ASSERT_TRUE(GEO::Attribute<GEO::index_t>::is_defined(output.vertices.attributes(), "is_singular", 1));
+                GEO::Attribute<GEO::index_t> endpoints(output.vertices.attributes(), "is_singular");
+                EXPECT_EQ(endpoints[0], 1u);
+                EXPECT_EQ(endpoints[1], 1u);
                 panel.include_boundary_ = true;
                 panel.perform(source);
                 ASSERT_EQ(scene.size(), 4u);
@@ -373,6 +377,26 @@ namespace geolio::test
             }
             EXPECT_EQ(source->mesh().edges.nb(), 0u);
         }
+    }
+
+    TEST(FrameFieldApplications, SingularChainEndpointsAndCycles) {
+        struct Panel : geobox::FieldSingularitiesApplication {
+            using FieldSingularitiesApplication::mark_chain_endpoints;
+        };
+        GEO::Mesh graph;
+        graph.vertices.create_vertices(8);
+        // A Y with a subdivided arm and a separate triangle.
+        graph.edges.create_edge(0, 1);
+        graph.edges.create_edge(1, 2);
+        graph.edges.create_edge(2, 3);
+        graph.edges.create_edge(2, 4);
+        graph.edges.create_edge(5, 6);
+        graph.edges.create_edge(6, 7);
+        graph.edges.create_edge(7, 5);
+        Panel::mark_chain_endpoints(graph);
+        GEO::Attribute<GEO::index_t> singular(graph.vertices.attributes(), "is_singular");
+        for (const auto v : {0u, 2u, 3u, 4u}) EXPECT_EQ(singular[v], 1u);
+        for (const auto v : {1u, 5u, 6u, 7u}) EXPECT_EQ(singular[v], 0u);
     }
 
     TEST(FrameFieldApplications, RegisteredInDirectionalMenu) {

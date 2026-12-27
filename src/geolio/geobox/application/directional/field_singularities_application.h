@@ -56,11 +56,25 @@ namespace geolio::geobox
             if (field->subelements() == GEO::MESH_CELLS) {
                 ImGui::Checkbox("Include boundary singular edges", &include_boundary_);
                 ImGui::TextWrapped("Output: edges.singular_index and edges.is_boundary (0 interior, 1 boundary).");
+                ImGui::TextWrapped("vertices.is_singular marks chain endpoints and junctions.");
             } else {
                 ImGui::TextUnformatted("Output: vertices.singular_index");
             }
             if (ImGui::Button("Perform", ImVec2(-1, 0))) perform(source);
             if (!message_.empty()) ImGui::TextWrapped("%s", message_.c_str());
+        }
+
+        /// Mark endpoints of maximal chains on the extracted graph. A degree-two
+        /// vertex continues a chain, including every vertex on a simple cycle.
+        static void mark_chain_endpoints(GEO::Mesh& graph) {
+            GEO::Attribute<GEO::index_t> singular(graph.vertices.attributes(), "is_singular");
+            singular.fill(0);
+            for (const auto edge : graph.edges) {
+                ++singular[graph.edges.vertex(edge, 0)];
+                ++singular[graph.edges.vertex(edge, 1)];
+            }
+            for (const auto v : graph.vertices)
+                singular[v] = singular[v] == 1 || singular[v] > 2 ? 1 : 0;
         }
 
         /// Build a compact mesh privately. Preserve the scene on failure or empty output.
@@ -96,6 +110,7 @@ namespace geolio::geobox
                         index[id] = edge.index;
                         boundary[id] = edge.is_boundary ? 1 : 0;
                     }
+                    mark_chain_endpoints(result);
                 } else {
                     const auto points = cross_field_singularities(mesh, field->vectors(), field->vectors_nb_per_element());
                     for (const auto& point : points)
