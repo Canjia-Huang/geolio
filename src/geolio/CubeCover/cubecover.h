@@ -63,6 +63,11 @@ namespace geolio
          * @throws std::runtime_error If the reduced solve fails, a result is nonfinite
          *         or a checked constraint residual exceeds 1e-7.
          *
+         * SphericalHarmonicsFrameField::compute_frames() can supply these rows.
+         * Its CellBased mode adapts Jiong Chen's 3D Cross Field Generation
+         * (README dated 19 July 2017). Software download:
+         * http://www.cad.zju.edu.cn/home/hj/11/SH-cross-frame-1607-JiongCHEN.7z
+         *
          * The continuous stage minimizes the volume-weighted squared gradient error.
          * The selected @ref mode determines which independent variables are rounded
          * before refitting the remaining coordinates. Seamless skips rounding unless

@@ -270,6 +270,7 @@ namespace geolio::test
         };
         ReferencePanel<geobox::SphericalHarmonicsFrameFieldApplication> sh(scene);
         check(sh, "Boundary Aligned Smooth 3D Cross-Frame Field", "10.1145/2024156.2024177");
+        check(sh, "3D Cross Field Generation by Jiong CHEN", "Download source (.7z)");
         ReferencePanel<geobox::AlgoHexSHFrameFieldApplication> algohex(scene);
         check(algohex, "Practical 3D Frame Field Generation", "10.1145/2980179.2982408");
 #ifdef GEOLIO_ENABLE_MIQ

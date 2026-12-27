@@ -13,10 +13,12 @@ namespace geolio::geobox
             references_ = {
                 {"Boundary Aligned Smooth 3D Cross-Frame Field\n"
                  "Jin Huang, Yiying Tong, Hongyu Wei and Hujun Bao. ACM TOG 30(6), Article 143, 2011.",
-                 "DOI 10.1145/2024156.2024177", "https://doi.org/10.1145/2024156.2024177"}
+                 "DOI 10.1145/2024156.2024177", "https://doi.org/10.1145/2024156.2024177"},
+                {"3D Cross Field Generation by Jiong CHEN\nSoftware release, README dated 19 July 2017.",
+                 "Download source (.7z)", "http://www.cad.zju.edu.cn/home/hj/11/SH-cross-frame-1607-JiongCHEN.7z"}
             };
             reference_note_ = "Face-based uses the paper's shared face unknowns. Cell-based adapts "
-                              "Jiong Chen's 2017 software release, 3D Cross Field Generation.";
+                              "the cell layout from Jiong Chen's release.";
         }
 
     protected:
