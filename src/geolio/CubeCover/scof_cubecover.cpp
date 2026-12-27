@@ -33,7 +33,7 @@ namespace geolio {
         }
     }
 
-    SCOFCubeCover::SCOFCubeCover(GEO::Mesh& mesh, GEO::Attribute<double>& mesh_cc_uvw)
+    SCOFCubeCover::SCOFCubeCover(GEO::Mesh& mesh, GEO::Attribute<GEO::vec3>& mesh_cc_uvw)
         : CubeCover(require_scof_support(), mesh_cc_uvw),
           facets_(mesh.cell_facets.attributes()),
           attribute_id_(generate_random_string(attribute_id_length)) {

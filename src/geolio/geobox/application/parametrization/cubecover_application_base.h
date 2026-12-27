@@ -4,7 +4,6 @@
 #include "integer_grid_preview.h"
 #include <geolio/common/log.h>
 #include <geolio/geobox/application/base_application.h>
-#include <algorithm>
 #include <cmath>
 #include <memory>
 #include <stdexcept>
@@ -41,7 +40,7 @@ namespace geolio::geobox
         /// The returned solver borrows the private mesh and corner attribute for one solve.
         [[nodiscard]] virtual std::unique_ptr<CubeCover> make_solver(
             const GEO::Mesh& mesh,
-            GEO::Attribute<double>& uvw
+            GEO::Attribute<GEO::vec3>& uvw
             ) const = 0;
 
         [[nodiscard]] static bool accepts(const GEO::Mesh& mesh) {
@@ -96,7 +95,7 @@ namespace geolio::geobox
         /// Prepare the grid before publishing either result. Keep local chart seams separate.
         [[nodiscard]] std::shared_ptr<MeshObject> make_grid(
             const GEO::Mesh& mesh,
-            const GEO::Attribute<double>& uvw,
+            GEO::Attribute<GEO::vec3>& uvw,
             const std::string& source_name
             ) const {
             return make_integer_grid_preview(mesh, uvw, result_name(application_name_ + " Grid", source_name));
@@ -123,14 +122,13 @@ namespace geolio::geobox
                 const auto& name = attribute_;
                 auto& attributes = source->mesh().cell_corners.attributes();
                 const bool exists = attributes.is_defined(name);
-                if (exists && !GEO::Attribute<double>::is_defined(attributes, name, 3))
+                if (exists && !GEO::Attribute<GEO::vec3>::is_defined(attributes, name))
                     LOG::Fail(std::invalid_argument("Incompatible " + name + " attribute."));
 
                 GEO::Mesh mesh;
                 mesh.copy(source->mesh(), false);
                 mesh.vertices.set_double_precision();
-                GEO::Attribute<double> uvw;
-                uvw.create_vector_attribute(mesh.cell_corners.attributes(), name, 3);
+                GEO::Attribute<GEO::vec3> uvw(mesh.cell_corners.attributes(), name);
                 auto solver = make_solver(mesh, uvw);
                 solver->mode = static_cast<CubeCover::Mode>(mode_);
                 solver->align_boundary = align_boundary_;
@@ -149,10 +147,8 @@ namespace geolio::geobox
                     summary += ". No integer grid points or lines in these charts.";
                 }
 
-                GEO::Attribute<double> output;
-                if (exists) output.bind(attributes, name);
-                else output.create_vector_attribute(attributes, name, 3);
-                std::copy_n(uvw.data(), std::size_t{3} * uvw.size(), output.data());
+                GEO::Attribute<GEO::vec3> output(attributes, name);
+                output.copy(uvw);
                 source->mesh_changed();
                 if (grid) {
                     objects_.push_back(grid);

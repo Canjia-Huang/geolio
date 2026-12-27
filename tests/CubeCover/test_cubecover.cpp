@@ -34,12 +34,12 @@ namespace geolio::test {
 
     struct CubeCoverTest : testing::Test {
         GEO::Mesh mesh;
-        GEO::Attribute<double> out;
+        GEO::Attribute<GEO::vec3> out;
         std::unique_ptr<geolio::CubeCover> solver;
         std::vector<double> frames;
 
         void setup() {
-            out.create_vector_attribute(mesh.cell_corners.attributes(),"uvw",3);
+            out.bind(mesh.cell_corners.attributes(), "uvw");
             solver = std::make_unique<geolio::CubeCover>(mesh,out);
             for (GEO::index_t t=0; t<mesh.cells.nb(); ++t)
                 frames.insert(frames.end(),{1,0,0,0,1,0,0,0,1});
@@ -107,8 +107,7 @@ namespace geolio::test {
         }
         [[nodiscard]] GEO::vec3 uv(const GEO::index_t t, const GEO::index_t v) const {
             for (GEO::index_t j=0; j<4; ++j) if (mesh.cells.vertex(t,j)==v) {
-                const GEO::index_t i = 3*mesh.cells.corner(t,j);
-                return GEO::vec3(out[i],out[i+1],out[i+2]);
+                return out[mesh.cells.corner(t, j)];
             }
             throw std::logic_error("Missing vertex");
         }
@@ -180,7 +179,7 @@ namespace geolio::test {
     TEST_F(CubeCoverTest, AlgoHexRejectsInvalidInputsBeforePublishing) {
         tet();
         geolio::AlgoHexCubeCover field(mesh,out);
-        out.fill(42);
+        out.fill(GEO::vec3(42, 42, 42));
         field.target_hex_cells = 0;
         EXPECT_THROW(field.solve(frames),std::invalid_argument);
         field.target_hex_cells.reset();
@@ -194,7 +193,9 @@ namespace geolio::test {
         field.quantization_paths.clear();
         field.stiffening_weight = std::numeric_limits<double>::quiet_NaN();
         EXPECT_THROW(field.solve(frames),std::invalid_argument);
-        for (GEO::index_t i=0; i<12; ++i) EXPECT_EQ(out[i],42);
+        for (GEO::index_t i = 0; i < out.size(); ++i)
+            for (GEO::index_t k = 0; k < 3; ++k)
+                EXPECT_EQ(out[i][k], 42);
     }
 
     TEST_F(CubeCoverTest, AlgoHexChecksSuppliedBoundaryValence) {
@@ -253,18 +254,18 @@ namespace geolio::test {
         run();
         EXPECT_LT(GEO::length(uv(0,7)-uv(0,0)-GEO::vec3(2,2,2)),1e-10);
         solver->integer_solver = static_cast<geolio::CubeCover::IntegerSolver>(99);
-        out[0] = 123;
+        out[0].x = 123;
         EXPECT_THROW(run(),std::invalid_argument);
-        EXPECT_EQ(out[0],123);
+        EXPECT_EQ(out[0].x,123);
     }
 
     #if defined(GEOLIO_ENABLE_COMISO) && GEOLIO_ENABLE_COMISO
     TEST_F(CubeCoverTest, CoMISoRangeCheckOnlyForIntegerVariables) {
         cube();
         solver->scale = 2.0*std::numeric_limits<int>::max();
-        out[0] = 123;
+        out[0].x = 123;
         EXPECT_THROW(run(),std::runtime_error);
-        EXPECT_EQ(out[0],123);
+        EXPECT_EQ(out[0].x,123);
         solver->mode = geolio::CubeCover::Mode::Seamless;
         EXPECT_NO_THROW(run());
         solver->mode = geolio::CubeCover::Mode::IntegerGridMap;
@@ -566,15 +567,15 @@ namespace geolio::test {
         tet();
         GEO::Mesh other;
         other.copy(mesh);
-        GEO::Attribute<double> foreign_output;
-        foreign_output.create_vector_attribute(other.cell_corners.attributes(),"foreign",3);
-        foreign_output.fill(42);
+        GEO::Attribute<GEO::vec3> foreign_output;
+        foreign_output.bind(other.cell_corners.attributes(), "foreign");
+        foreign_output.fill(GEO::vec3(42, 42, 42));
         EXPECT_THROW(geolio::CubeCover(mesh,foreign_output),std::invalid_argument);
 
         GEO::Attribute<double> field;
         field.create_vector_attribute(other.cells.attributes(),"field",9);
         std::copy(frames.begin(),frames.end(),field.data());
-        out.fill(17);
+        out.fill(GEO::vec3(17, 17, 17));
         EXPECT_THROW(solver->solve(field),std::invalid_argument);
         EXPECT_THROW((void)solver->parametrization_energy(field),std::invalid_argument);
 
@@ -582,44 +583,48 @@ namespace geolio::test {
         axes.bind(other.cell_facets.attributes(),"axes");
         axes.fill(0);
         EXPECT_THROW(run(),std::invalid_argument);
-        for (GEO::index_t i=0; i<3*out.size(); ++i) EXPECT_EQ(out[i],17);
+        for (GEO::index_t i = 0; i < out.size(); ++i)
+            for (GEO::index_t k = 0; k < 3; ++k)
+                EXPECT_EQ(out[i][k], 17);
 
         solver = std::make_unique<geolio::CubeCover>(mesh,out);
         out.unbind();
         out.bind(other.cell_corners.attributes(),"foreign");
         EXPECT_THROW(run(),std::invalid_argument);
-        for (GEO::index_t i=0; i<3*out.size(); ++i) EXPECT_EQ(foreign_output[i],42);
+        for (GEO::index_t i = 0; i < foreign_output.size(); ++i)
+            for (GEO::index_t k = 0; k < 3; ++k)
+                EXPECT_EQ(foreign_output[i][k], 42);
         out.unbind();
     }
 
     TEST_F(CubeCoverTest, RejectInvalidConstruction) {
-        GEO::Attribute<double> unbound;
+        GEO::Attribute<GEO::vec3> unbound;
         EXPECT_THROW(geolio::CubeCover(mesh,unbound),std::invalid_argument);
         tet();
         EXPECT_THROW(geolio::CubeCover(mesh,unbound),std::invalid_argument);
         GEO::Attribute<double> scalar(mesh.cell_corners.attributes(),"scalar");
-        EXPECT_THROW(geolio::CubeCover(mesh,scalar),std::invalid_argument);
+        EXPECT_FALSE(unbound.bind_if_is_defined(mesh.cell_corners.attributes(), "scalar"));
     }
 
     TEST_F(CubeCoverTest, RejectMalformedFieldWithoutWriting) {
         tet();
-        out[0] = 123;
+        out[0].x = 123;
         frames[0] = -1;
         EXPECT_THROW(run(),std::invalid_argument);
         frames[0] = std::numeric_limits<double>::quiet_NaN();
         EXPECT_THROW(run(),std::invalid_argument);
         frames.pop_back();
         EXPECT_THROW(run(),std::invalid_argument);
-        EXPECT_EQ(out[0],123);
+        EXPECT_EQ(out[0].x,123);
     }
 
     TEST_F(CubeCoverTest, RejectOverflowBeforeWriting) {
         tet();
         solver->scale = std::numeric_limits<double>::max();
         frames[0] = 2;
-        out[0] = 123;
+        out[0].x = 123;
         EXPECT_THROW(run(),std::runtime_error);
-        EXPECT_EQ(out[0],123);
+        EXPECT_EQ(out[0].x,123);
     }
 
     TEST_F(CubeCoverTest, RejectInvalidOptions) {
@@ -690,9 +695,11 @@ namespace geolio::test {
         for (GEO::index_t i=0; i<8; ++i) meta.vertices.create_vertex(mesh.vertices.point(i));
         meta.cells.create_hex(0,1,2,3,4,5,6,7);
         meta.vertices.point(7).z = std::numeric_limits<double>::quiet_NaN();
-        out.fill(17);
+        out.fill(GEO::vec3(17, 17, 17));
         EXPECT_THROW(solver->solve(meta),std::invalid_argument);
-        for (GEO::index_t i=0; i<3*out.size(); ++i) EXPECT_EQ(out[i],17);
+        for (GEO::index_t i = 0; i < out.size(); ++i)
+            for (GEO::index_t k = 0; k < 3; ++k)
+                EXPECT_EQ(out[i][k], 17);
     }
 
     TEST_F(CubeCoverTest, OutOfMetaMesh) {
@@ -765,9 +772,10 @@ namespace geolio::test {
         solver->solve(field);
         EXPECT_LT(solver->parametrization_rms_error(field),1e-10);
         EXPECT_LT(solver->parametrization_energy(field),1e-20);
-        EXPECT_THROW(solver->solve(out),std::invalid_argument);
-        EXPECT_THROW((void)solver->parametrization_energy(out),std::invalid_argument);
-        EXPECT_THROW((void)solver->parametrization_rms_error(out),std::invalid_argument);
+        GEO::Attribute<double> invalid(mesh.cells.attributes(), "scalar");
+        EXPECT_THROW(solver->solve(invalid),std::invalid_argument);
+        EXPECT_THROW((void)solver->parametrization_energy(invalid),std::invalid_argument);
+        EXPECT_THROW((void)solver->parametrization_rms_error(invalid),std::invalid_argument);
     }
 
     TEST_F(CubeCoverTest, NonAffineTrilinearChart) {
@@ -839,9 +847,9 @@ namespace geolio::test {
         const auto initial = facet_attributes();
         auto& scof = use_scof();
         EXPECT_EQ(scof.matchings()[0],GEO::NO_INDEX);
-        out[0] = 123;
+        out[0].x = 123;
         EXPECT_THROW(run(),std::invalid_argument);
-        EXPECT_EQ(out[0],123);
+        EXPECT_EQ(out[0].x,123);
         scof.clear_constraints();
         EXPECT_EQ(facet_attributes(),initial);
         run();
@@ -904,7 +912,7 @@ namespace geolio::test {
     // The UVW origin differs between charts, which must not change the gradient.
     struct CubeCoverQualityTest : testing::Test {
         GEO::Mesh mesh;
-        GEO::Attribute<double> uvw;
+        GEO::Attribute<GEO::vec3> uvw;
         static constexpr std::array<double,18> identity{
             1,0,0, 0,1,0, 0,0,1, 1,0,0, 0,1,0, 0,0,1
         };
@@ -914,12 +922,12 @@ namespace geolio::test {
                 mesh.vertices.create_vertex(p);
             mesh.cells.create_tet(0,1,2,3);
             mesh.cells.create_tet(0,2,1,3);
-            uvw.create_vector_attribute(mesh.cell_corners.attributes(),"uvw",3);
+            uvw.bind(mesh.cell_corners.attributes(), "uvw");
             for (const GEO::index_t t : mesh.cells) {
                 for (GEO::index_t i=0; i<4; ++i) {
                     const auto& p = mesh.vertices.point(mesh.cells.vertex(t,i));
                     for (GEO::index_t k=0; k<3; ++k)
-                        uvw[3*mesh.cells.corner(t,i)+k] = p[k]+5*t;
+                        uvw[mesh.cells.corner(t,i)][k] = p[k]+5*t;
                 }
             }
         }
@@ -938,8 +946,8 @@ namespace geolio::test {
 
     TEST_F(CubeCoverQualityTest, DistinguishFlipsAndCollapse) {
         const geolio::CubeCover solver(mesh,uvw);
-        uvw[3*mesh.cells.corner(0,1)] = -2;
-        uvw[3*mesh.cells.corner(1,3)+2] = 5;
+        uvw[mesh.cells.corner(0,1)][0] = -2;
+        uvw[mesh.cells.corner(1,3)][2] = 5;
         EXPECT_FALSE(solver.is_locally_injective());
         EXPECT_EQ(solver.min_jacobian_determinant(),-2);
         EXPECT_EQ(solver.count_flipped_tets(),1u);
@@ -952,9 +960,9 @@ namespace geolio::test {
         EXPECT_THROW((void)solver.parametrization_energy(std::span<const double>{}),std::invalid_argument);
         solver.scale = 0;
         EXPECT_THROW((void)solver.parametrization_rms_error(identity),std::invalid_argument);
-        uvw[0] = std::numeric_limits<double>::quiet_NaN();
+        uvw[0].x = std::numeric_limits<double>::quiet_NaN();
         EXPECT_THROW((void)solver.count_flipped_tets(),std::invalid_argument);
-        uvw[0] = 0;
+        uvw[0].x = 0;
         mesh.vertices.point(3) = GEO::vec3(1,1,0);
         EXPECT_THROW((void)solver.min_jacobian_determinant(),std::invalid_argument);
         mesh.vertices.point(3) = GEO::vec3(0,0,1);

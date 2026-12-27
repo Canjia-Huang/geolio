@@ -23,7 +23,7 @@ namespace geolio {
     class AlgoHexCubeCover final : public CubeCover {
     public:
         /// Borrow mesh and three-scalar corner output as in CubeCover.
-        AlgoHexCubeCover(const GEO::Mesh& mesh, GEO::Attribute<double>& mesh_cc_uvw);
+        AlgoHexCubeCover(const GEO::Mesh& mesh, GEO::Attribute<GEO::vec3>& mesh_cc_uvw);
 
         /// Optional positive target count. When set, replaces scale-based sizing.
         std::optional<GEO::index_t> target_hex_cells;

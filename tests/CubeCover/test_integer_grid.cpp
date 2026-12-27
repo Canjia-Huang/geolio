@@ -8,13 +8,13 @@ namespace geolio::test
 {
     struct IntegerGridTest : testing::Test {
         GEO::Mesh mesh, wire;
-        GEO::Attribute<double> uvw;
+        GEO::Attribute<GEO::vec3> uvw;
 
         void SetUp() override {
             for (const auto& p : {GEO::vec3(0, 0, 0), GEO::vec3(1, 0, 0), GEO::vec3(0, 1, 0), GEO::vec3(0, 0, 1)})
                 mesh.vertices.create_vertex(p);
             mesh.cells.create_tet(0, 1, 2, 3);
-            uvw.create_vector_attribute(mesh.cell_corners.attributes(), "uvw", 3);
+            uvw.bind(mesh.cell_corners.attributes(), "uvw");
             assign(1, 0);
         }
 
@@ -23,7 +23,7 @@ namespace geolio::test
             for (const auto t : mesh.cells)
                 for (GEO::index_t i = 0; i < 4; ++i)
                     for (GEO::index_t k = 0; k < 3; ++k)
-                        uvw[3 * mesh.cells.corner(t, i) + k] =
+                        uvw[mesh.cells.corner(t, i)][k] =
                             scale * mesh.vertices.point(mesh.cells.vertex(t, i))[k] + shift;
         }
     };
@@ -57,8 +57,7 @@ namespace geolio::test
     TEST_F(IntegerGridTest, InteriorPointAndClippedEnds) {
         // Only (0,0,0) is inside. It maps to (1/6,1/6,1/6) in physical space.
         assign(1.5, -0.25);
-        GEO::Attribute<GEO::vec3> vectors(mesh.cell_corners.attributes(), "uvw");
-        extract_integer_grid(mesh, vectors, wire);
+        extract_integer_grid(mesh, uvw, wire);
         ASSERT_EQ(wire.vertices.nb(), 7u);
         ASSERT_EQ(wire.edges.nb(), 6u);
         GEO::Attribute<GEO::index_t> grid(wire.vertices.attributes(), "is_grid_point");
@@ -80,7 +79,7 @@ namespace geolio::test
         mesh.cells.create_tet(0, 2, 1, 4);
         assign(1, 0);
         for (GEO::index_t i = 0; i < 4; ++i)
-            uvw[3 * mesh.cells.corner(1, i)] += 0.25;
+            uvw[mesh.cells.corner(1, i)][0] += 0.25;
         extract_integer_grid(mesh, uvw, wire);
         GEO::Attribute<GEO::index_t> grid(wire.vertices.attributes(), "is_grid_point");
         GEO::Attribute<GEO::index_t> vertex_cell(wire.vertices.attributes(), "cell_index");
@@ -111,7 +110,7 @@ namespace geolio::test
         const GEO::vec3 corners[] = {{.5, .5, .5}, {.5, -.5, -.5}, {-.5, .5, -.5}, {-.5, -.5, .5}};
         for (GEO::index_t i = 0; i < 4; ++i)
             for (GEO::index_t k = 0; k < 3; ++k)
-                uvw[3 * i + k] = corners[i][k];
+                uvw[i][k] = corners[i][k];
         extract_integer_grid(mesh, uvw, wire);
         ASSERT_EQ(wire.vertices.nb(), 7u);
         ASSERT_EQ(wire.edges.nb(), 6u);
@@ -137,9 +136,9 @@ namespace geolio::test
     TEST_F(IntegerGridTest, SignedPermutationAndSnapping) {
         for (GEO::index_t i = 0; i < 4; ++i) {
             const auto p = mesh.vertices.point(i);
-            uvw[3 * i] = -p.y + 1e-10;
-            uvw[3 * i + 1] = p.z;
-            uvw[3 * i + 2] = p.x;
+            uvw[i][0] = -p.y + 1e-10;
+            uvw[i][1] = p.z;
+            uvw[i][2] = p.x;
         }
         extract_integer_grid(mesh, uvw, wire);
         ASSERT_EQ(wire.edges.nb(), 3u);
@@ -154,8 +153,8 @@ namespace geolio::test
         mesh.vertices.create_vertex(GEO::vec3(0, 0, -1));
         mesh.cells.create_tet(0, 2, 1, 4);
         assign(1, 0);
-        for (GEO::index_t i = 0; i < 12; ++i)
-            uvw[i] = 0;
+        for (GEO::index_t i = 0; i < 4; ++i)
+            uvw[i] = GEO::vec3(0, 0, 0);
         extract_integer_grid(mesh, uvw, wire);
         ASSERT_EQ(wire.vertices.nb(), 4u);
         ASSERT_EQ(wire.edges.nb(), 3u);
@@ -166,7 +165,7 @@ namespace geolio::test
     }
 
     TEST_F(IntegerGridTest, EmptyAndInvalidInput) {
-        uvw.fill(0);
+        uvw.fill(GEO::vec3(0, 0, 0));
         extract_integer_grid(mesh, uvw, wire);
         EXPECT_EQ(wire.vertices.nb(), 0u);
         EXPECT_TRUE(wire.edges.attributes().is_defined("grid_axis"));
@@ -176,11 +175,11 @@ namespace geolio::test
         extract_integer_grid(mesh, uvw, wire);
         EXPECT_EQ(wire.edges.nb(), 0u);
         wire.vertices.create_vertex(GEO::vec3(1, 2, 3));
-        uvw[1] = std::numeric_limits<double>::quiet_NaN();
+        uvw[0].y = std::numeric_limits<double>::quiet_NaN();
         EXPECT_THROW(extract_integer_grid(mesh, uvw, wire), std::invalid_argument);
-        uvw[1] = 1e20;
+        uvw[0].y = 1e20;
         EXPECT_THROW(extract_integer_grid(mesh, uvw, wire), std::length_error);
-        GEO::Attribute<double> wrong(mesh.vertices.attributes(), "wrong");
+        GEO::Attribute<GEO::vec3> wrong(mesh.vertices.attributes(), "wrong");
         EXPECT_THROW(extract_integer_grid(mesh, wrong, wire), std::invalid_argument);
         assign(1, 0);
         EXPECT_THROW(extract_integer_grid(mesh, uvw, mesh), std::invalid_argument);

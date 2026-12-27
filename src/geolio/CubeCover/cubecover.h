@@ -36,13 +36,13 @@ namespace geolio
          * @brief Binds the input mesh and the destination of subsequent solves.
          * @param[in] mesh Nonempty 3D tetrahedral mesh. Face adjacency is reconstructed
          *                from vertex indices, so precomputed cell adjacency is optional.
-         * @param[out] mesh_cc_uvw Bound three-component attribute on @p mesh cell corners.
-         *                         Corner c stores its UVW triple starting at scalar index 3*c.
+         * @param[out] mesh_cc_uvw Bound GEO::Attribute<GEO::vec3> on @p mesh cell corners.
+         *                         Corner c stores its UVW triple at mesh_cc_uvw[c].
          * @pre Both arguments must outlive this instance. Keep the attribute bound to
          *      the same mesh throughout its lifetime.
          * @throws std::invalid_argument For an invalid domain or output binding.
          */
-        CubeCover(const GEO::Mesh& mesh, GEO::Attribute<double>& mesh_cc_uvw);
+        CubeCover(const GEO::Mesh& mesh, GEO::Attribute<GEO::vec3>& mesh_cc_uvw);
 
         /// Allows derived integrators to release their own mesh attributes.
         virtual ~CubeCover() = default;
@@ -245,7 +245,7 @@ namespace geolio
         ) const;
 
         /// Borrowed destination for local chart coordinates.
-        GEO::Attribute<double>& mesh_cc_uvw_;
+        GEO::Attribute<GEO::vec3>& mesh_cc_uvw_;
     };
 }
 

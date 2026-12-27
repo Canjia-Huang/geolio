@@ -88,21 +88,21 @@ namespace geolio::test
         CubeCoverPanel panel(scene);
         const auto source = make_frame_source();
         const auto& mesh = source->mesh();
-        GEO::Attribute<double> uvw;
-        uvw.create_vector_attribute(mesh.cell_corners.attributes(), "test_uvw", 3);
+        GEO::Attribute<GEO::vec3> uvw;
+        uvw.bind(mesh.cell_corners.attributes(), "test_uvw");
         // A translated chart contained strictly within one lattice cell is empty.
         for (const auto t : mesh.cells) {
             for (GEO::index_t i = 0; i < 4; ++i) {
                 const auto& p = mesh.vertices.point(mesh.cells.vertex(t, i));
                 for (GEO::index_t k = 0; k < 3; ++k)
-                    uvw[3 * mesh.cells.corner(t, i) + k] = 0.5 + 0.1 * p[k];
+                    uvw[mesh.cells.corner(t, i)][k] = 0.5 + 0.1 * p[k];
             }
         }
         EXPECT_FALSE(panel.make_grid(mesh, uvw, "empty"));
         // Only the origin is integral. Every outgoing edge has three positive components.
         for (const auto t : mesh.cells)
             for (GEO::index_t k = 0; k < 3; ++k)
-                uvw[3 * mesh.cells.corner(t, 0) + k] = 0.;
+                uvw[mesh.cells.corner(t, 0)][k] = 0.;
         const auto points = panel.make_grid(mesh, uvw, "points");
         ASSERT_TRUE(points);
         EXPECT_EQ(points->mesh().vertices.nb(), 2u);
@@ -222,11 +222,11 @@ namespace geolio::test
         const auto preview = std::dynamic_pointer_cast<geobox::MeshObject>(scene.back());
         EXPECT_TRUE(preview && preview->colormap_name() == "rainbow");
         library.set_colormaps({});
-        ASSERT_TRUE(GEO::Attribute<double>::is_defined(attributes,attribute,3)) << panel.message_;
-        GEO::Attribute<double> output(attributes,attribute);
-        EXPECT_NEAR(output[3]-output[0],2.,1e-12);
-        EXPECT_NEAR(output[7]-output[1],2.,1e-12);
-        EXPECT_NEAR(output[11]-output[2],2.,1e-12);
+        ASSERT_TRUE(GEO::Attribute<GEO::vec3>::is_defined(attributes, attribute)) << panel.message_;
+        GEO::Attribute<GEO::vec3> output(attributes, attribute);
+        EXPECT_NEAR(output[1][0] - output[0][0],2.,1e-12);
+        EXPECT_NEAR(output[2][1] - output[0][1],2.,1e-12);
+        EXPECT_NEAR(output[3][2] - output[0][2],2.,1e-12);
         ASSERT_EQ(scene.size(), 4u);
         const auto grid = std::dynamic_pointer_cast<geobox::MeshObject>(scene.back());
         ASSERT_TRUE(grid);
@@ -245,16 +245,20 @@ namespace geolio::test
         EXPECT_TRUE(GEO::Attribute<GEO::index_t>::is_defined(grid->mesh().vertices.attributes(), "cell_index", 1));
         EXPECT_TRUE(GEO::Attribute<GEO::index_t>::is_defined(grid->mesh().edges.attributes(), "cell_index", 1));
         EXPECT_EQ(source->mesh().edges.nb(), 0u);
-        output.fill(42.);
+        output.fill(GEO::vec3(42, 42, 42));
         panel.selected_field_.reset();
         panel.perform(source);
-        for (GEO::index_t i=0; i<24; ++i) EXPECT_EQ(output[i],42.);
+        for (GEO::index_t i = 0; i < output.size(); ++i)
+            for (GEO::index_t k = 0; k < 3; ++k)
+                EXPECT_EQ(output[i][k], 42);
         const auto bad = std::make_shared<geobox::DirectionalObject>("bad","",3,std::vector<double>(18));
         ASSERT_TRUE(bad->attach_to(source,GEO::MESH_CELLS));
         panel.selected_field_ = bad;
         panel.perform(source);
         EXPECT_FALSE(panel.message_.empty());
-        for (GEO::index_t i=0; i<24; ++i) EXPECT_EQ(output[i],42.);
+        for (GEO::index_t i = 0; i < output.size(); ++i)
+            for (GEO::index_t k = 0; k < 3; ++k)
+                EXPECT_EQ(output[i][k], 42);
         EXPECT_EQ(scene.size(), 4u);
         EXPECT_EQ(scene.back(), grid);
     }
@@ -459,10 +463,10 @@ namespace geolio::test
         algohex_cover.scale_ = 3.;
         click_perform(algohex_cover);
         EXPECT_EQ(scene.back()->name(), "AlgoHex CubeCover Grid (sample)");
-        EXPECT_TRUE(GEO::Attribute<double>::is_defined(
-            source->mesh().cell_corners.attributes(), "algohex_uvw", 3)) << algohex_cover.message_;
-        EXPECT_TRUE(GEO::Attribute<double>::is_defined(
-            source->mesh().cell_corners.attributes(),"cubecover_uvw",3)) << cover.message_;
+        EXPECT_TRUE(GEO::Attribute<GEO::vec3>::is_defined(
+            source->mesh().cell_corners.attributes(), "algohex_uvw")) << algohex_cover.message_;
+        EXPECT_TRUE(GEO::Attribute<GEO::vec3>::is_defined(
+            source->mesh().cell_corners.attributes(),"cubecover_uvw")) << cover.message_;
         EXPECT_EQ(source->mesh().cells.tet_adjacent(0,3),GEO::NO_CELL);
         click_perform(curvature);
         click_perform(algohex);

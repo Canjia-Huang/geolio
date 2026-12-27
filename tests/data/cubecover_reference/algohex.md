@@ -11,7 +11,7 @@ For upstream field construction see H. Liu and D. Bommes,
 ## Usage
 
 ```cpp
-// mesh and the bound double[3] cell-corner attribute uvw outlive both solvers.
+// mesh and the bound GEO::Attribute<GEO::vec3> uvw on cell corners outlive both solvers.
 geolio::AlgoHexSHFrameField field(mesh);
 std::vector<double> frames(field.value_count());
 field.compute_frames(frames.data());

@@ -53,7 +53,7 @@ namespace geolio {
         }
     }
 
-    AlgoHexCubeCover::AlgoHexCubeCover(const GEO::Mesh& mesh, GEO::Attribute<double>& mesh_cc_uvw)
+    AlgoHexCubeCover::AlgoHexCubeCover(const GEO::Mesh& mesh, GEO::Attribute<GEO::vec3>& mesh_cc_uvw)
         : CubeCover(mesh,mesh_cc_uvw) {
         mode = Mode::Seamless;
     }

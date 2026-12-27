@@ -5,7 +5,6 @@
 #include <cmath>
 #include <map>
 #include <stdexcept>
-#include <type_traits>
 #include <limits>
 
 namespace geolio
@@ -160,78 +159,6 @@ namespace geolio
             std::map<std::array<double, 3>, GEO::index_t> vertices_;
             GEO::index_t planes_ = 0, lines_ = 0;
         };
-
-        /// Read each chart in cell-corner order and keep all scratch data off the input.
-        template <class Attribute>
-        void extract(
-            const GEO::Mesh& mesh,
-            Attribute& uvw,
-            GEO::Mesh& output
-            ) {
-            constexpr bool scalar = std::is_same_v<std::remove_const_t<Attribute>, GEO::Attribute<double>>;
-            if (&mesh == &output || mesh.vertices.dimension() != 3 || !mesh.cells.are_simplices() || !uvw.is_bound() ||
-                uvw.manager() != &mesh.cell_corners.attributes() || uvw.dimension() != (scalar ? 3 : 1) ||
-                uvw.size() != mesh.cell_corners.nb())
-                LOG::Fail(std::invalid_argument("Expected a tetrahedral mesh, corner UVW triples and distinct output"));
-
-            if (scalar && mesh.cell_corners.nb() > std::numeric_limits<GEO::index_t>::max() / 3)
-                LOG::Fail(std::length_error("Too many UVW components"));
-            Wireframe wire;
-            GEO::Attribute<GEO::index_t> vertex_cell(wire.mesh.vertices.attributes(), "cell_index");
-            GEO::Attribute<GEO::index_t> edge_cell(wire.mesh.edges.attributes(), "cell_index");
-            GEO::index_t skipped = 0;
-            for (const auto cell : mesh.cells) {
-                std::array<Sample, 4> tet;
-                for (GEO::index_t i = 0; i < 4; ++i) {
-                    const auto v = mesh.cells.vertex(cell, i);
-                    const auto corner = mesh.cells.corner(cell, i);
-                    if (v >= mesh.vertices.nb())
-                        LOG::Fail(std::invalid_argument("Invalid tetrahedron vertex"));
-                    for (int k = 0; k < 3; ++k) {
-                        const double x = mesh.vertices.single_precision()
-                            ? mesh.vertices.single_precision_point_ptr(v)[k]
-                            : mesh.vertices.point_ptr(v)[k];
-                        double u;
-                        if constexpr (scalar)
-                            u = uvw[3 * corner + k];
-                        else
-                            u = uvw[corner][k];
-                        if (!std::isfinite(x) || !std::isfinite(u))
-                            LOG::Fail(std::invalid_argument("Nonfinite integer grid input"));
-                        if (std::abs(u) >= 0x1p52)
-                            LOG::Fail(std::length_error("UVW magnitude exceeds safe integer sampling range"));
-                        tet[i].xyz[k] = x;
-                        tet[i].uvw[k] = snap(u);
-                    }
-                }
-                const GEO::vec3 a = tet[1].uvw - tet[0].uvw;
-                const GEO::vec3 b = tet[2].uvw - tet[0].uvw;
-                const GEO::vec3 c = tet[3].uvw - tet[0].uvw;
-                const double scale = std::max({GEO::length(a), GEO::length(b), GEO::length(c)});
-                if (std::abs(GEO::dot(a, GEO::cross(b, c))) <= 1e-14 * scale * scale * scale) {
-                    ++skipped;
-                    continue;
-                }
-                const auto first_vertex = wire.mesh.vertices.nb();
-                const auto first_edge = wire.mesh.edges.nb();
-                wire.append(tet);
-                for (auto v = first_vertex; v < wire.mesh.vertices.nb(); ++v)
-                    vertex_cell[v] = cell;
-                for (auto e = first_edge; e < wire.mesh.edges.nb(); ++e)
-                    edge_cell[e] = cell;
-            }
-            if (skipped)
-                LOG::WARN("Skipped {} singular UVW charts in the integer grid preview.", skipped);
-            output.copy(wire.mesh, true);
-        }
-    }
-
-    void extract_integer_grid(
-        const GEO::Mesh& mesh,
-        const GEO::Attribute<double>& uvw,
-        GEO::Mesh& output
-        ) {
-        extract(mesh, uvw, output);
     }
 
     void extract_integer_grid(
@@ -239,6 +166,53 @@ namespace geolio
         GEO::Attribute<GEO::vec3>& uvw,
         GEO::Mesh& output
         ) {
-        extract(mesh, uvw, output);
+        if (&mesh == &output || mesh.vertices.dimension() != 3 || !mesh.cells.are_simplices() || !uvw.is_bound() ||
+            uvw.manager() != &mesh.cell_corners.attributes() ||
+            uvw.size() != mesh.cell_corners.nb())
+            LOG::Fail(std::invalid_argument("Expected a tetrahedral mesh, corner UVW triples and distinct output"));
+
+        Wireframe wire;
+        GEO::Attribute<GEO::index_t> vertex_cell(wire.mesh.vertices.attributes(), "cell_index");
+        GEO::Attribute<GEO::index_t> edge_cell(wire.mesh.edges.attributes(), "cell_index");
+        GEO::index_t skipped = 0;
+        for (const auto cell : mesh.cells) {
+            std::array<Sample, 4> tet;
+            for (GEO::index_t i = 0; i < 4; ++i) {
+                const auto v = mesh.cells.vertex(cell, i);
+                const auto corner = mesh.cells.corner(cell, i);
+                if (v >= mesh.vertices.nb())
+                    LOG::Fail(std::invalid_argument("Invalid tetrahedron vertex"));
+                for (int k = 0; k < 3; ++k) {
+                    const double x = mesh.vertices.single_precision()
+                        ? mesh.vertices.single_precision_point_ptr(v)[k]
+                        : mesh.vertices.point_ptr(v)[k];
+                    const double u = uvw[corner][k];
+                    if (!std::isfinite(x) || !std::isfinite(u))
+                        LOG::Fail(std::invalid_argument("Nonfinite integer grid input"));
+                    if (std::abs(u) >= 0x1p52)
+                        LOG::Fail(std::length_error("UVW magnitude exceeds safe integer sampling range"));
+                    tet[i].xyz[k] = x;
+                    tet[i].uvw[k] = snap(u);
+                }
+            }
+            const GEO::vec3 a = tet[1].uvw - tet[0].uvw;
+            const GEO::vec3 b = tet[2].uvw - tet[0].uvw;
+            const GEO::vec3 c = tet[3].uvw - tet[0].uvw;
+            const double scale = std::max({GEO::length(a), GEO::length(b), GEO::length(c)});
+            if (std::abs(GEO::dot(a, GEO::cross(b, c))) <= 1e-14 * scale * scale * scale) {
+                ++skipped;
+                continue;
+            }
+            const auto first_vertex = wire.mesh.vertices.nb();
+            const auto first_edge = wire.mesh.edges.nb();
+            wire.append(tet);
+            for (auto v = first_vertex; v < wire.mesh.vertices.nb(); ++v)
+                vertex_cell[v] = cell;
+            for (auto e = first_edge; e < wire.mesh.edges.nb(); ++e)
+                edge_cell[e] = cell;
+        }
+        if (skipped)
+            LOG::WARN("Skipped {} singular UVW charts in the integer grid preview.", skipped);
+        output.copy(wire.mesh, true);
     }
 }

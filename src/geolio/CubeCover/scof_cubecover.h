@@ -18,7 +18,7 @@ namespace geolio {
         /**
          * @throws std::logic_error Always, until SCOF support is implemented.
          */
-        SCOFCubeCover(GEO::Mesh& mesh, GEO::Attribute<double>& mesh_cc_uvw);
+        SCOFCubeCover(GEO::Mesh& mesh, GEO::Attribute<GEO::vec3>& mesh_cc_uvw);
 
         /// Releases only this instance's temporary cell-facet attributes.
         ~SCOFCubeCover() override;

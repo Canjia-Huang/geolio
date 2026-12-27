@@ -15,7 +15,7 @@ namespace geolio::geobox
     protected:
         [[nodiscard]] std::unique_ptr<CubeCover> make_solver(
             const GEO::Mesh& mesh,
-            GEO::Attribute<double>& uvw
+            GEO::Attribute<GEO::vec3>& uvw
             ) const override {
             auto solver = std::make_unique<CubeCover>(mesh, uvw);
             solver->scale = scale_;

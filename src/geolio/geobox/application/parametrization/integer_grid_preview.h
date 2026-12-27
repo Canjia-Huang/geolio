@@ -15,10 +15,9 @@ namespace geolio::geobox
     }
 
     /// Build a detached preview for either UVW layout. Return null for empty charts.
-    template <class Attribute>
-    [[nodiscard]] std::shared_ptr<MeshObject> make_integer_grid_preview(
+    [[nodiscard]] inline std::shared_ptr<MeshObject> make_integer_grid_preview(
         const GEO::Mesh& mesh,
-        Attribute& uvw,
+        GEO::Attribute<GEO::vec3>& uvw,
         const std::string& title
         ) {
         GEO::Mesh wireframe;

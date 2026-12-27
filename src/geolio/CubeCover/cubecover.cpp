@@ -289,11 +289,11 @@ namespace geolio {
         }
 
         /// Validates the domain and attribute layout once per query.
-        void validate_domain(const GEO::Mesh& mesh, const GEO::Attribute<double>& uvw) {
+        void validate_domain(const GEO::Mesh& mesh, GEO::Attribute<GEO::vec3>& uvw) {
             if (mesh.vertices.dimension()!=3 || !mesh.cells.are_simplices() || mesh.cells.nb()==0)
                 LOG::Fail(std::invalid_argument("Expected a nonempty tetrahedral domain in 3D"));
             if (!uvw.is_bound() || uvw.manager()!=&mesh.cell_corners.attributes() ||
-                uvw.dimension()!=3 || uvw.size()!=mesh.cell_corners.nb())
+                uvw.size()!=mesh.cell_corners.nb())
                 LOG::Fail(std::invalid_argument("Expected three UVW components on each cell corner of the input mesh"));
         }
 
@@ -303,13 +303,14 @@ namespace geolio {
             Eigen::Matrix3d parametric;
             double signed_volume6;
 
-            CellMap(const GEO::Mesh& mesh, const GEO::Attribute<double>& uvw, const GEO::index_t t) {
+            CellMap(const GEO::Mesh& mesh, const GEO::Attribute<GEO::vec3>& uvw, const GEO::index_t t) {
                 const auto position = [&](const GEO::index_t j) {
                     const auto& p = mesh.vertices.point(mesh.cells.vertex(t,j));
                     return Eigen::Vector3d(p[0],p[1],p[2]);
                 };
                 const auto parameter = [&](const GEO::index_t j) {
-                    return Eigen::Map<const Eigen::Vector3d>(uvw.data()+3*mesh.cells.corner(t,j));
+                    const auto& p = uvw[mesh.cells.corner(t, j)];
+                    return Eigen::Vector3d(p.x, p.y, p.z);
                 };
 
                 const Eigen::Vector3d origin = position(0);
@@ -340,7 +341,7 @@ namespace geolio {
 
         /// Integrates the current chart gradients without assembling a global system.
         [[nodiscard]] GradientFit gradient_fit(
-            const GEO::Mesh& mesh, const GEO::Attribute<double>& uvw,
+            const GEO::Mesh& mesh, GEO::Attribute<GEO::vec3>& uvw,
             const std::span<const double> frames, const double scale
         ) {
             validate_domain(mesh,uvw);
@@ -364,7 +365,7 @@ namespace geolio {
         }
     } // namespace
 
-    CubeCover::CubeCover(const GEO::Mesh& mesh, GEO::Attribute<double>& mesh_cc_uvw)
+    CubeCover::CubeCover(const GEO::Mesh& mesh, GEO::Attribute<GEO::vec3>& mesh_cc_uvw)
         : mesh_(mesh), mesh_cc_uvw_(mesh_cc_uvw) {
         validate_domain(mesh_,mesh_cc_uvw_);
     }
@@ -601,7 +602,8 @@ namespace geolio {
         for (GEO::index_t i = 0; i < priority.size(); ++i)
             if (priority[i] >= integer_rank) check(x[i] - std::round(x[i]));
 
-        for (GEO::index_t i=0; i<12*n; ++i) mesh_cc_uvw_[i] = x[i];
+        for (GEO::index_t c = 0; c < mesh_cc_uvw_.size(); ++c)
+            mesh_cc_uvw_[c] = GEO::vec3(x[3 * c], x[3 * c + 1], x[3 * c + 2]);
     }
 
     Eigen::VectorXd CubeCover::Problem::minimize(

@@ -6,7 +6,8 @@ namespace geolio {
     /**
      * @brief Extract a physical-space wireframe from piecewise affine UVW charts.
      * @param mesh Borrowed 3D tetrahedral mesh. No adjacency or chart matching required.
-     * @param mesh_cc_uvw Three finite doubles per cell corner in U,V,W order.
+     * @param mesh_cc_uvw One finite UVW vector per cell corner. Read only, passed by
+     * non-const reference because Geogram manager() requires a mutable handle.
      * @param wireframe Distinct destination, replaced on success. Vertices and edges only.
      *
      * Scalar GEO::index_t attributes:
@@ -25,11 +26,6 @@ namespace geolio {
      * @throws std::invalid_argument On invalid domain, binding, alias or nonfinite input.
      * @throws std::length_error For unsafe integer ranges or excessive preview sizes.
      */
-    void extract_integer_grid(const GEO::Mesh& mesh, const GEO::Attribute<double>& mesh_cc_uvw,
-                              GEO::Mesh& wireframe);
-
-    /// Same extraction for HEXEX_IOHandler. The attribute is read only, but
-    /// Geogram's vector attribute exposes manager() only on non-const handles.
-    void extract_integer_grid(const GEO::Mesh& mesh, GEO::Attribute<GEO::vec3>& mesh_cc_uvw,
-                              GEO::Mesh& wireframe);
+    void extract_integer_grid(
+        const GEO::Mesh& mesh, GEO::Attribute<GEO::vec3>& mesh_cc_uvw, GEO::Mesh& wireframe);
 }
