@@ -42,6 +42,7 @@ namespace geolio::test
                 mesh.cells.connect();
                 mesh.cells.compute_borders();
                 mesh.cells.clear();
+                mesh.facets.connect();
             }
             return std::make_shared<geobox::MeshObject>("sample", "", mesh);
         }

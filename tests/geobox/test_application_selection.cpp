@@ -201,6 +201,7 @@ namespace geolio::test
         make_triangle_mesh(mesh);
         mesh.vertices.create_vertex(GEO::vec3(1, 1, 0));
         mesh.facets.create_triangle(1, 3, 2);
+        mesh.facets.connect();
         const auto source = make_object("square", mesh);
         const auto other = make_object("other", mesh);
         auto& attributes = source->mesh().facet_corners.attributes();

@@ -27,8 +27,8 @@ namespace geolio::test
         mesh.vertices.point(3) = GEO::vec3(0, 1, 0);
         mesh.facets.create_triangle(0, 1, 2);
         mesh.facets.create_triangle(0, 2, 3);
-        const geolio::TriangleSurface surface(mesh);
-        geolio::NRosyField solver(surface);
+        mesh.facets.connect();
+        geolio::NRosyField solver(mesh);
         EXPECT_THROW((void)solver.compute(), std::invalid_argument);
         EXPECT_THROW(solver.set_hard_constraint(2, Eigen::Vector3d::UnitX()), std::invalid_argument);
         EXPECT_THROW(solver.set_hard_constraint(0, Eigen::Vector3d::UnitZ()), std::invalid_argument);
@@ -53,7 +53,7 @@ namespace geolio::test
         solver.set_hard_constraint(0, Eigen::Vector3d::UnitX());
         solver.set_hard_constraint(1, Eigen::Vector3d::UnitX());
         check_matrix(solver.compute(), expected);
-        EXPECT_EQ(mesh.facets.adjacent(0, 2), GEO::NO_FACET);
+        EXPECT_EQ(mesh.facets.adjacent(0, 2), 1u);
     }
 
     TEST(NRosyFieldTest, HardJumpsUseRequestedDegree) {
@@ -67,8 +67,8 @@ namespace geolio::test
         for (GEO::index_t face = 0; face < 4; ++face) {
             mesh.facets.create_triangle(0, 1 + face, 1 + (face + 1) % 4);
         }
-        const geolio::TriangleSurface surface(mesh);
-        geolio::NRosyField solver(surface);
+        mesh.facets.connect();
+        geolio::NRosyField solver(mesh);
         // Three 14-degree turns and a closing gap of 42 degrees. Only the
         // sixfold field crosses its half-period threshold (30 vs 45 degrees).
         for (const auto face : mesh.facets) {
@@ -95,6 +95,7 @@ namespace geolio::test
 
         // Unfolding around +X maps +Y to -Z. Use order one to exclude
         // equivalent rotated representatives. Allow roundoff from trig at pi/2.
+        mesh.facets.connect();
         geolio::NRosyField field(mesh);
         field.degree = 1;
         field.set_hard_constraint(0, Eigen::Vector3d::UnitY());
@@ -107,7 +108,7 @@ namespace geolio::test
         expected.col(0) = Eigen::Vector3d::UnitY();
         expected.col(1) = -Eigen::Vector3d::UnitZ();
         check_matrix(output, expected);
-        EXPECT_EQ(mesh.facets.adjacent(0, 0), GEO::NO_FACET);
+        EXPECT_EQ(mesh.facets.adjacent(0, 0), 1u);
     }
 
     TEST(NRosyFieldTest, FacetBuffersAndDisconnectedPlanarComponents) {
@@ -120,6 +121,7 @@ namespace geolio::test
             mesh.vertices.point<2>(start + 2) = GEO::vec2(start, 1);
             mesh.facets.create_triangle(start, start + 1, start + 2);
         }
+        mesh.facets.connect();
         geolio::NRosyField field(mesh);
         ASSERT_EQ(field.value_count(), 6u);
         ASSERT_EQ(field.frame_value_count(), 24u);

@@ -4,9 +4,21 @@
 //
 #ifndef GEOLIO_MIQ_H
 #define GEOLIO_MIQ_H
-#include "miq_surface.h"
+#include <Eigen/Core>
 #include <vector>
 #include <geogram/mesh/mesh.h>
+
+namespace geolio::miq
+{
+    /// Rows are XYZ gradients of the three barycentric coordinates on the original face.
+    struct TriangleGradient {
+        Eigen::Matrix3d basis;
+        double double_area;
+    };
+
+    /// Compute the linear finite element basis once, independently of cut indices.
+    [[nodiscard]] TriangleGradient gradient(const GEO::Mesh& mesh, GEO::index_t face);
+}
 
 namespace geolio
 {
@@ -33,12 +45,12 @@ namespace geolio
         /**
          * @brief Binds the computation to a mesh and to its per-corner UV attribute.
          *
-         * @details Validates triangles and caches connectivity and normals. Planar
+         * @details Uses the existing facet adjacency and caches the bounding-box diagonal. Planar
          *          points are read with z = 0. No mesh attributes are created.
          *
          * @param[in] mesh Nonempty, consistently oriented triangle manifold to parameterize. Its facets must already be
-         *            simplices and its vertices 2D or 3D.
-         * @param[out] mesh_fc_uv UV attribute on the mesh facet corners that receives
+         *            simplices with current facets.connect() adjacency and double-precision 2D or 3D vertices.
+         * @param[out] mesh_fc_uv Caller-owned UV attribute in facet corner order that receives
          *            the result of `compute`.
          * @throws std::invalid_argument For unsupported input dimensions, sizes or UV binding.
          * @pre `mesh_fc_uv` is bound, has dimension 2 and one entry per facet corner.
@@ -180,7 +192,7 @@ namespace geolio
         Eigen::MatrixXd PD1_, PD2_;
 
     private:
-        const TriangleSurface surface_;
+        double diagonal_;
 
         /// Validate caller-supplied face and local edge indices before solver access.
         void validate_features() const;

@@ -1,6 +1,7 @@
 #pragma once
 
-#include <geolio/mesh/triangle_surface.h>
+#include <geogram/mesh/mesh.h>
+#include <Eigen/Core>
 
 namespace geolio
 {
@@ -17,11 +18,16 @@ namespace geolio
         Eigen::MatrixX3i mismatch, seams;
         Eigen::VectorXi singular;
 
+        /// Requires a fixed oriented triangle mesh with current facets.connect() adjacency.
         /// Match two nonzero finite XYZ directions per face. Throws std::invalid_argument
         /// for invalid arrays. The returned result owns all its data.
         [[nodiscard]] static CrossFieldMatching compute(
-            const TriangleSurface& surface,
+            const GEO::Mesh& mesh,
             const Eigen::MatrixXd& first,
             const Eigen::MatrixXd& second);
+
+        /// Assign UV indices to connected fans in original corner order. Pass the
+        /// same unchanged mesh. Return the number of cut vertices without editing it.
+        [[nodiscard]] int cut_surface(const GEO::Mesh& mesh, Eigen::MatrixXi& cut_faces) const;
     };
 }

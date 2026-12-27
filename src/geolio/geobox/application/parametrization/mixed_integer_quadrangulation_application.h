@@ -74,7 +74,7 @@ namespace geolio::geobox
                 ImGui::TextWrapped("%s", message_.c_str());
         }
 
-        /// Require a live attachment even on direct calls. Solve on a copy so errors
+        /// Require a live attachment even on direct calls. Stage UVs separately so errors
         /// leave the existing UVs, connectivity and painting mode unchanged.
         void perform(MeshObject& source) {
             message_.clear();
@@ -95,13 +95,12 @@ namespace geolio::geobox
                 if (exists && !GEO::Attribute<double>::is_defined(attributes, name, 2))
                     LOG::Fail(std::invalid_argument("Incompatible facet corner tex_coord attribute."));
 
-                GEO::Mesh mesh;
-                mesh.copy(source.mesh(), false);
-                mesh.vertices.set_double_precision();
-                if (mesh.vertices.dimension() == 2)
-                    mesh.vertices.set_dimension(3);
-                if (snap_boundary_)
-                    mesh.facets.connect();
+                GEO::Mesh converted;
+                if (source.mesh().vertices.single_precision()) {
+                    converted.copy(source.mesh(), false);
+                    converted.vertices.set_double_precision();
+                }
+                const GEO::Mesh& mesh = source.mesh().vertices.single_precision() ? converted : source.mesh();
 
                 const auto count = field->vectors_nb_per_element();
                 for (const auto f : mesh.facets) {
@@ -114,8 +113,10 @@ namespace geolio::geobox
                     }
                 }
 
+                GEO::AttributesManager scratch;
+                scratch.resize(mesh.facet_corners.nb());
                 GEO::Attribute<double> uv;
-                uv.create_vector_attribute(mesh.facet_corners.attributes(), name, 2);
+                uv.create_vector_attribute(scratch, name, 2);
                 MixedIntegerQuadrangulation miq(mesh, uv);
                 miq.scale = scale_;
                 if (snap_boundary_)

@@ -1,4 +1,7 @@
 #include "cross_field_matching.h"
+#include <geolio/directional/triangle_field_geometry.h>
+#include <cassert>
+#include <limits>
 #include <geolio/common/log.h>
 #include <Eigen/Geometry>
 #include <algorithm>
@@ -38,21 +41,21 @@ namespace geolio
 
         /// Traverse the dual graph in face and local edge order for deterministic combing and cuts.
         template<typename Visit>
-        void traverse(const TriangleSurface& surface, Visit visit) {
-            std::vector<bool> seen(surface.adjacent.rows(), false);
-            std::queue<int> pending;
-            for (int seed = 0; seed < surface.adjacent.rows(); ++seed) {
+        void traverse(const GEO::Mesh& mesh, Visit visit) {
+            std::vector<bool> seen(mesh.facets.nb(), false);
+            std::queue<GEO::index_t> pending;
+            for (const auto seed : mesh.facets) {
                 if (seen[seed]) {
                     continue;
                 }
                 pending.push(seed);
                 seen[seed] = true;
                 while (!pending.empty()) {
-                    const int face = pending.front();
+                    const auto face = pending.front();
                     pending.pop();
-                    for (int local = 0; local < 3; ++local) {
-                        const int neighbor = surface.adjacent(face, local);
-                        if (neighbor >= 0 && !seen[neighbor] && visit(face, local, neighbor)) {
+                    for (GEO::index_t local = 0; local < 3; ++local) {
+                        const auto neighbor = mesh.facets.adjacent(face, local);
+                        if (neighbor != GEO::NO_FACET && !seen[neighbor] && visit(face, local, neighbor)) {
                             seen[neighbor] = true;
                             pending.push(neighbor);
                         }
@@ -63,13 +66,12 @@ namespace geolio
 
         /// Cut the complement of a dual spanning forest, then prune nonrotating leaves.
         Eigen::MatrixX3i cut_graph(
-            const TriangleSurface& surface,
-            const Eigen::MatrixX3i& mismatch,
-            const Eigen::Index vertex_count
+            const GEO::Mesh& mesh,
+            const Eigen::MatrixX3i& mismatch
             ) {
-            Eigen::MatrixX3i seams = Eigen::MatrixX3i::Ones(surface.face_count, 3);
-            traverse(surface, [&](int face, int local, int neighbor) {
-                const int opposite = surface.opposite(face, local);
+            Eigen::MatrixX3i seams = Eigen::MatrixX3i::Ones(mesh.facets.nb(), 3);
+            traverse(mesh, [&](GEO::index_t face, GEO::index_t local, GEO::index_t neighbor) {
+                const auto opposite = triangle_field::opposite(mesh, face, local);
                 if (mismatch(face, local) || mismatch(neighbor, opposite)) {
                     return false;
                 }
@@ -77,40 +79,42 @@ namespace geolio
                 return true;
             });
 
-            Eigen::VectorXi degree = Eigen::VectorXi::Zero(vertex_count);
-            std::vector<std::vector<int>> incident(vertex_count);
-            for (int face = 0; face < surface.face_count; ++face) {
-                for (int local = 0; local < 3; ++local) {
-                    const int neighbor = surface.adjacent(face, local);
-                    if (!seams(face, local) || neighbor > face) {
+            Eigen::VectorXi degree = Eigen::VectorXi::Zero(mesh.vertices.nb());
+            std::vector<std::vector<GEO::index_t>> incident(mesh.vertices.nb());
+            for (const auto face : mesh.facets) {
+                for (GEO::index_t local = 0; local < 3; ++local) {
+                    const auto neighbor = mesh.facets.adjacent(face, local);
+                    if (!seams(face, local) || (neighbor != GEO::NO_FACET && neighbor > face)) {
                         continue;
                     }
-                    for (int vertex : {surface.vertex(face, local), surface.vertex(face, (local + 1) % 3)}) {
+                    for (const auto vertex : {mesh.facets.vertex(face, local), mesh.facets.vertex(face, (local + 1) % 3)}) {
                         ++degree(vertex);
                         incident[vertex].push_back(3 * face + local);
                     }
                 }
             }
-            std::queue<int> leaves;
-            for (int vertex = 0; vertex < vertex_count; ++vertex) {
+            std::queue<GEO::index_t> leaves;
+            for (const auto vertex : mesh.vertices) {
                 if (degree(vertex) == 1) {
                     leaves.push(vertex);
                 }
             }
             while (!leaves.empty()) {
-                const int vertex = leaves.front();
+                const auto vertex = leaves.front();
                 leaves.pop();
-                for (const int corner : incident[vertex]) {
-                    const int face = corner / 3;
-                    const int local = corner % 3;
-                    const int neighbor = surface.adjacent(face, local);
-                    const int opposite = surface.opposite(face, local);
-                    if (!seams(face, local) || neighbor < 0 || mismatch(face, local) ||
-                        mismatch(neighbor, opposite)) {
+                for (const auto corner : incident[vertex]) {
+                    const auto face = corner / 3;
+                    const auto local = corner % 3;
+                    const auto neighbor = mesh.facets.adjacent(face, local);
+                    if (!seams(face, local) || neighbor == GEO::NO_FACET || mismatch(face, local)) {
+                        continue;
+                    }
+                    const auto opposite = triangle_field::opposite(mesh, face, local);
+                    if (mismatch(neighbor, opposite)) {
                         continue;
                     }
                     seams(face, local) = seams(neighbor, opposite) = 0;
-                    for (int endpoint : {surface.vertex(face, local), surface.vertex(face, (local + 1) % 3)}) {
+                    for (const auto endpoint : {mesh.facets.vertex(face, local), mesh.facets.vertex(face, (local + 1) % 3)}) {
                         if (--degree(endpoint) == 1) {
                             leaves.push(endpoint);
                         }
@@ -122,24 +126,26 @@ namespace geolio
     }
 
     CrossFieldMatching CrossFieldMatching::compute(
-        const TriangleSurface& surface,
+        const GEO::Mesh& mesh,
         const Eigen::MatrixXd& first,
         const Eigen::MatrixXd& second
         ) {
-        if (first.rows() != surface.face_count || second.rows() != surface.face_count || first.cols() != 3 ||
+        if (first.rows() != mesh.facets.nb() || second.rows() != mesh.facets.nb() || first.cols() != 3 ||
             second.cols() != 3 || !first.allFinite() || !second.allFinite()) {
             LOG::Fail(std::invalid_argument("MIQ expects two finite XYZ directions per triangle"));
         }
-        Eigen::MatrixXd tangent(surface.face_count, 3), bitangent(surface.face_count, 3);
-        Eigen::MatrixXd bisector(surface.face_count, 3), perpendicular(surface.face_count, 3);
-        const auto angle = [&](int face, const Eigen::Vector3d& direction) {
+        Eigen::MatrixXd normals;
+        triangle_field::validate(mesh, &normals);
+        Eigen::MatrixXd tangent(mesh.facets.nb(), 3), bitangent(mesh.facets.nb(), 3);
+        Eigen::MatrixXd bisector(mesh.facets.nb(), 3), perpendicular(mesh.facets.nb(), 3);
+        const auto angle = [&](GEO::index_t face, const Eigen::Vector3d& direction) {
             return std::atan2(bitangent.row(face).dot(direction), tangent.row(face).dot(direction));
         };
-        for (int face = 0; face < surface.face_count; ++face) {
+        for (const auto face : mesh.facets) {
             const Eigen::Vector3d edge =
-                surface.point(surface.vertex(face, 1)) - surface.point(surface.vertex(face, 0));
+                triangle_field::corner(mesh, face, 1) - triangle_field::corner(mesh, face, 0);
             const Eigen::Vector3d other =
-                surface.point(surface.vertex(face, 2)) - surface.point(surface.vertex(face, 0));
+                triangle_field::corner(mesh, face, 2) - triangle_field::corner(mesh, face, 0);
             const Eigen::Vector3d axis = edge.normalized();
             tangent.row(face) = axis;
             bitangent.row(face) = axis.cross(other).normalized().cross(axis).normalized();
@@ -152,12 +158,12 @@ namespace geolio
             perpendicular.row(face) = std::cos(right) * tangent.row(face) + std::sin(right) * bitangent.row(face);
         }
 
-        const auto transported = [&](int from, int to) {
-            return transport(bisector.row(from), surface.normals.row(from), surface.normals.row(to));
+        const auto transported = [&](GEO::index_t from, GEO::index_t to) {
+            return transport(bisector.row(from), normals.row(from), normals.row(to));
         };
-        traverse(surface, [&](int face, int, int neighbor) {
+        traverse(mesh, [&](GEO::index_t face, GEO::index_t, GEO::index_t neighbor) {
             const Eigen::Vector3d target = transported(face, neighbor);
-            const Eigen::Vector3d normal = surface.normals.row(neighbor);
+            const Eigen::Vector3d normal = normals.row(neighbor);
             Eigen::Vector3d axis = bisector.row(neighbor);
             const Eigen::Vector3d alternate = axis.cross(normal).normalized();
             if (std::abs(alternate.dot(target)) > std::abs(axis.dot(target))) {
@@ -172,12 +178,12 @@ namespace geolio
         });
 
         CrossFieldMatching field;
-        field.first.resize(surface.face_count, 3);
-        field.second.resize(surface.face_count, 3);
-        field.mismatch.setZero(surface.face_count, 3);
-        field.singular.setZero(surface.vertex_count);
-        std::vector<bool> boundary(surface.vertex_count, false);
-        for (int face = 0; face < surface.face_count; ++face) {
+        field.first.resize(mesh.facets.nb(), 3);
+        field.second.resize(mesh.facets.nb(), 3);
+        field.mismatch.setZero(mesh.facets.nb(), 3);
+        field.singular.setZero(mesh.vertices.nb());
+        std::vector<bool> boundary(mesh.vertices.nb(), false);
+        for (const auto face : mesh.facets) {
             // Select the original signed axes immediately on either side of the combed bisector.
             const std::array<Eigen::Vector3d, 4> axes = {
                 first.row(face), -first.row(face), second.row(face), -second.row(face)
@@ -190,10 +196,10 @@ namespace geolio
             field.first.row(face) = axes[std::min_element(offsets.begin(), offsets.end()) - offsets.begin()];
             field.second.row(face) = axes[std::max_element(offsets.begin(), offsets.end()) - offsets.begin()];
 
-            for (int local = 0; local < 3; ++local) {
-                const int neighbor = surface.adjacent(face, local);
-                const int vertex = surface.vertex(face, local);
-                if (neighbor < 0) {
+            for (GEO::index_t local = 0; local < 3; ++local) {
+                const auto neighbor = mesh.facets.adjacent(face, local);
+                const auto vertex = mesh.facets.vertex(face, local);
+                if (neighbor == GEO::NO_FACET) {
                     boundary[vertex] = true;
                     continue;
                 }
@@ -205,10 +211,63 @@ namespace geolio
                 field.singular(vertex) = (field.singular(vertex) + turns) % 4;
             }
         }
-        for (int vertex = 0; vertex < surface.vertex_count; ++vertex) {
+        for (const auto vertex : mesh.vertices) {
             field.singular(vertex) = !boundary[vertex] && field.singular(vertex) != 0;
         }
-        field.seams = cut_graph(surface, field.mismatch, surface.vertex_count);
+        field.seams = cut_graph(mesh, field.mismatch);
         return field;
+    }
+
+    int CrossFieldMatching::cut_surface(const GEO::Mesh& mesh, Eigen::MatrixXi& cut_faces) const {
+        if (seams.rows() != mesh.facets.nb() || singular.size() != mesh.vertices.nb()) {
+            LOG::Fail(std::invalid_argument("Cut graph does not match mesh dimensions"));
+        }
+        // Each outgoing cut starts one fan. Keep the last fan at the original index.
+        Eigen::VectorXi remaining = Eigen::VectorXi::Zero(mesh.vertices.nb());
+        for (const auto face : mesh.facets) {
+            for (GEO::index_t local = 0; local < 3; ++local) {
+                if (seams(face, local) || mesh.facets.adjacent(face, local) == GEO::NO_FACET) {
+                    ++remaining(mesh.facets.vertex(face, local));
+                }
+            }
+        }
+        const Eigen::Index copies = (remaining.array() - 1).max(0).sum();
+        if (mesh.vertices.nb() + copies > std::numeric_limits<int>::max() / 2) {
+            LOG::Fail(std::overflow_error("Too many MIQ cut vertices"));
+        }
+        cut_faces.resize(mesh.facets.nb(), 3);
+        for (const auto face : mesh.facets) {
+            for (GEO::index_t local = 0; local < 3; ++local) {
+                cut_faces(face, local) = mesh.facets.vertex(face, local);
+            }
+        }
+        int next = static_cast<int>(mesh.vertices.nb());
+        for (const auto face : mesh.facets) {
+            for (GEO::index_t local = 0; local < 3; ++local) {
+                const auto vertex = mesh.facets.vertex(face, local);
+                if (!seams(face, local) || remaining(vertex) <= 1) {
+                    continue;
+                }
+                --remaining(vertex);
+                auto current = face;
+                auto corner = local;
+                while (true) {
+                    if (cut_faces(current, corner) != vertex) {
+                        LOG::Fail(std::invalid_argument("Inconsistent MIQ cut fan"));
+                    }
+                    cut_faces(current, corner) = next;
+                    const auto incoming = (corner + 2) % 3;
+                    const auto neighbor = mesh.facets.adjacent(current, incoming);
+                    if (neighbor == GEO::NO_FACET || seams(current, incoming)) {
+                        break;
+                    }
+                    corner = triangle_field::opposite(mesh, current, incoming);
+                    current = neighbor;
+                }
+                ++next;
+            }
+        }
+        assert(next == mesh.vertices.nb() + copies);
+        return next;
     }
 }

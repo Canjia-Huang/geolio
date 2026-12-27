@@ -26,7 +26,7 @@ namespace geolio::geobox
         }
 
     protected:
-        /// Require a real facet domain for attachment. The solver computes its own adjacency.
+        /// Require a real facet domain for attachment. The solver uses existing facet adjacency.
         [[nodiscard]] static bool accepts(const GEO::Mesh& mesh) {
             const auto dimension = mesh.vertices.dimension();
             return mesh.facets.nb() && mesh.facets.are_simplices() && (dimension == 2 || dimension == 3);

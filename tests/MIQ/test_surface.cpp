@@ -11,7 +11,7 @@ namespace geolio::test
 {
     namespace
     {
-        /// Construct the original mesh without precomputing adjacency.
+        /// Construct the original mesh with facet adjacency.
         void build_mesh(GEO::Mesh& mesh, const Eigen::MatrixXd& vertices, const Eigen::MatrixXi& faces) {
             mesh.vertices.create_vertices(vertices.rows());
             for (const auto vertex : mesh.vertices) {
@@ -20,6 +20,7 @@ namespace geolio::test
             for (Eigen::Index face = 0; face < faces.rows(); ++face) {
                 mesh.facets.create_triangle(faces(face, 0), faces(face, 1), faces(face, 2));
             }
+            mesh.facets.connect();
         }
 
         /// Read a matrix in facet or vertex order from the offline reference.
@@ -72,8 +73,7 @@ namespace geolio::test
 
         GEO::Mesh mesh;
         build_mesh(mesh, vertices, faces);
-        const geolio::TriangleSurface surface(mesh);
-        const auto field = geolio::CrossFieldMatching::compute(surface, first, second);
+        const auto field = geolio::CrossFieldMatching::compute(mesh, first, second);
         EXPECT_EQ(field.mismatch, mismatch);
         EXPECT_EQ(field.singular, singular);
         EXPECT_EQ(field.seams, seams);
@@ -81,17 +81,17 @@ namespace geolio::test
         check_matrix(field.second, aligned_second);
 
         Eigen::MatrixXi split_faces;
-        const int split_count = geolio::miq::cut_surface(surface, field.seams, split_faces);
+        const int split_count = field.cut_surface(mesh, split_faces);
         EXPECT_EQ(split_faces, cut_faces);
         ASSERT_EQ(split_count, count);
         Eigen::MatrixXd matrix = Eigen::MatrixXd::Zero(12, count);
         Eigen::VectorXd double_area(4);
         for (int face = 0; face < 4; ++face) {
-            const auto element = geolio::miq::gradient(surface, face);
+            const auto element = geolio::miq::gradient(mesh, face);
             double_area(face) = element.double_area;
             for (int local = 0; local < 3; ++local) {
                 const int index = split_faces(face, local);
-                EXPECT_EQ(surface.point(surface.vertex(face, local)), cut_vertices.row(index));
+                EXPECT_EQ(vertices.row(mesh.facets.vertex(face, local)), cut_vertices.row(index));
                 for (int axis = 0; axis < 3; ++axis) {
                     matrix(4 * axis + face, index) = element.basis(local, axis);
                 }
@@ -111,12 +111,11 @@ namespace geolio::test
         second << 0, 1, 0, -1, 0, 0;
         GEO::Mesh mesh;
         build_mesh(mesh, vertices, faces);
-        const geolio::TriangleSurface surface(mesh);
-        EXPECT_EQ(surface.adjacent(0, 2), 1);
-        EXPECT_EQ(surface.opposite(0, 2), 0);
-        EXPECT_EQ(surface.adjacent(0, 0), -1);
-        const auto field = geolio::CrossFieldMatching::compute(surface, first, second);
-        EXPECT_THROW((void)geolio::CrossFieldMatching::compute(surface, first,
+        EXPECT_EQ(mesh.facets.adjacent(0, 2), 1u);
+        EXPECT_EQ(mesh.facets.find_adjacent(1, 0), 0u);
+        EXPECT_EQ(mesh.facets.adjacent(0, 0), GEO::NO_FACET);
+        const auto field = geolio::CrossFieldMatching::compute(mesh, first, second);
+        EXPECT_THROW((void)geolio::CrossFieldMatching::compute(mesh, first,
             Eigen::MatrixXd::Zero(2, 3)), std::invalid_argument);
         EXPECT_TRUE(field.mismatch.isZero());
         EXPECT_TRUE(field.singular.isZero());
@@ -124,9 +123,24 @@ namespace geolio::test
         EXPECT_EQ(field.seams(0, 2), 0);
         EXPECT_EQ(field.seams(1, 0), 0);
         Eigen::MatrixXi split_faces;
-        const int split_count = geolio::miq::cut_surface(surface, field.seams, split_faces);
+        const int split_count = field.cut_surface(mesh, split_faces);
         EXPECT_EQ(split_count, vertices.rows());
         EXPECT_EQ(split_faces, faces);
+    }
+
+    TEST(MIQSurface, RejectsInvalidAdjacencyWithoutRepairingIt) {
+        GEO::Mesh mesh;
+        mesh.vertices.create_vertex(GEO::vec3(0, 0, 0));
+        mesh.vertices.create_vertex(GEO::vec3(1, 0, 0));
+        mesh.vertices.create_vertex(GEO::vec3(0, 1, 0));
+        mesh.facets.create_triangle(0, 1, 2);
+        mesh.facets.connect();
+        mesh.facets.set_adjacent(0, 0, 0);
+
+        const Eigen::MatrixXd first = Eigen::RowVector3d::UnitX();
+        const Eigen::MatrixXd second = Eigen::RowVector3d::UnitY();
+        EXPECT_THROW((void)geolio::CrossFieldMatching::compute(mesh, first, second), std::invalid_argument);
+        EXPECT_EQ(mesh.facets.adjacent(0, 0), 0u);
     }
 
     TEST(MIQSurface, RejectsInconsistentOrientationAndInvalidTriangles) {
@@ -136,7 +150,8 @@ namespace geolio::test
         const auto check_invalid = [&]() {
             GEO::Mesh mesh;
             build_mesh(mesh, vertices, faces);
-            EXPECT_THROW((void)geolio::TriangleSurface(mesh), std::invalid_argument);
+            const Eigen::MatrixXd axes = Eigen::MatrixXd::Ones(faces.rows(), 3);
+            EXPECT_THROW((void)geolio::CrossFieldMatching::compute(mesh, axes, axes), std::invalid_argument);
         };
         faces << 0, 1, 2, 0, 3, 2;
         check_invalid();
@@ -154,6 +169,7 @@ namespace geolio::test
         mesh.vertices.point<2>(1) = GEO::vec2(1, 0);
         mesh.vertices.point<2>(2) = GEO::vec2(0, 1);
         mesh.facets.create_triangle(0, 1, 2);
+        mesh.facets.connect();
         GEO::Attribute<double> uv;
         EXPECT_THROW(geolio::MixedIntegerQuadrangulation(mesh, uv), std::invalid_argument);
         uv.create_vector_attribute(mesh.facet_corners.attributes(), "tex_coord", 2);

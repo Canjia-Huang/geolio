@@ -7,10 +7,9 @@
 // obtain one at http://mozilla.org/MPL/2.0/.
 #pragma once
 
-#include <geolio/mesh/triangle_surface.h>
+#include <geogram/mesh/mesh.h>
 #include <Eigen/Sparse>
 #include <vector>
-#include <memory>
 
 namespace geolio
 {
@@ -38,12 +37,8 @@ namespace geolio
         };
 
         /// Borrow a nonempty oriented double-precision 2D or 3D triangle mesh.
-        /// Adjacency is optional. Empty or invalid input throws std::invalid_argument.
+        /// Requires current facets.connect() adjacency. Empty or invalid input throws std::invalid_argument.
         explicit NRosyField(const GEO::Mesh& mesh);
-
-        /// Reuse a validated cache. It must outlive the solver.
-        explicit NRosyField(const TriangleSurface& surface);
-        NRosyField(TriangleSurface&&) = delete;
 
         /// Positive rotational symmetry order. Four gives a cross field.
         int degree = 4;
@@ -52,7 +47,7 @@ namespace geolio
 
         /// Number of doubles in the per-facet representative buffer.
         [[nodiscard]] std::size_t value_count() const {
-            return std::size_t{3} * surface.face_count;
+            return std::size_t{3} * mesh_.facets.nb();
         }
 
         /**
@@ -104,8 +99,8 @@ namespace geolio
             Solver solver = Solver::multiple_rounding);
 
     private:
-        /// Initialize common reference frames for either ownership mode.
-        void initialize();
+        /// Assign solver edge indices in sorted endpoint order.
+        void index_edges();
 
         /// Solve into per-facet angles and optionally compute vertex indices.
         void solve(int degree, Eigen::VectorXd* indices, Solver solver_type);
@@ -153,13 +148,14 @@ namespace geolio
         Eigen::VectorXi jumps;
         std::vector<bool> jump_fixed;
 
-        std::unique_ptr<TriangleSurface> owned_surface;
-        const TriangleSurface& surface;
+        const GEO::Mesh& mesh_;
+        Eigen::MatrixX2i endpoints, edge_faces;
+        Eigen::MatrixX3i face_edges;
         std::vector<bool> boundary;
         Eigen::VectorXd transport_angles;
 
         /// Unfold adjacent triangles to compare their first edges.
-        void compute_transport();
+        void compute_transport(const Eigen::MatrixXd& normals);
         /// Signed index from angle defects and rounded jumps.
         Eigen::VectorXd singularities(int degree) const;
         // Reference frame per triangle

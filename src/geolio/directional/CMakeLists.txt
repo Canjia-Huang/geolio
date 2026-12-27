@@ -4,5 +4,5 @@ list(REMOVE_ITEM directional_sources "${CMAKE_CURRENT_SOURCE_DIR}/nrosy_field.cp
 geolio_add_module(directional SOURCES ${directional_sources} DEPENDS common)
 
 if(GEOLIO_ENABLE_COMISO)
-    geolio_add_module(NRosy SOURCES nrosy_field.cpp DEPENDS mesh)
+    geolio_add_module(NRosy SOURCES nrosy_field.cpp DEPENDS common)
 endif()

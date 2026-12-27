@@ -40,6 +40,7 @@ namespace geolio::test
     protected:
         void SetUp() override {
             ASSERT_TRUE(mesh.load(std::string(TEST_DATA_PATH)+"three_holes.geogram"));
+            mesh.facets.connect();
             mesh_fc_uv.create_vector_attribute(mesh.facet_corners.attributes(), "tex_coord", 2);
         }
     };
@@ -64,6 +65,7 @@ namespace geolio::test
     protected:
         void SetUp() override {
             ASSERT_TRUE(mesh.load(std::string(TEST_DATA_PATH)+"cut_cylinder.geogram"));
+            mesh.facets.connect();
             mesh_fc_uv.create_vector_attribute(mesh.facet_corners.attributes(), "tex_coord", 2);
         }
 
