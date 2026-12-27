@@ -1,4 +1,4 @@
-#include "surface.h"
+#include "cross_field_matching.h"
 #include <geolio/common/log.h>
 #include <Eigen/Geometry>
 #include <algorithm>
@@ -8,7 +8,7 @@
 #include <queue>
 #include <stdexcept>
 
-namespace geolio::miq
+namespace geolio
 {
     namespace
     {
@@ -38,7 +38,7 @@ namespace geolio::miq
 
         /// Traverse the dual graph in face and local edge order for deterministic combing and cuts.
         template<typename Visit>
-        void traverse(const Surface& surface, Visit visit) {
+        void traverse(const miq::Surface& surface, Visit visit) {
             std::vector<bool> seen(surface.adjacent.rows(), false);
             std::queue<int> pending;
             for (int seed = 0; seed < surface.adjacent.rows(); ++seed) {
@@ -63,12 +63,11 @@ namespace geolio::miq
 
         /// Cut the complement of a dual spanning forest, then prune nonrotating leaves.
         Eigen::MatrixX3i cut_graph(
-            const Surface& surface,
-            const Eigen::MatrixXi& faces,
+            const miq::Surface& surface,
             const Eigen::MatrixX3i& mismatch,
             const Eigen::Index vertex_count
             ) {
-            Eigen::MatrixX3i seams = Eigen::MatrixX3i::Ones(faces.rows(), 3);
+            Eigen::MatrixX3i seams = Eigen::MatrixX3i::Ones(surface.face_count, 3);
             traverse(surface, [&](int face, int local, int neighbor) {
                 const int opposite = surface.opposite(face, local);
                 if (mismatch(face, local) || mismatch(neighbor, opposite)) {
@@ -80,13 +79,13 @@ namespace geolio::miq
 
             Eigen::VectorXi degree = Eigen::VectorXi::Zero(vertex_count);
             std::vector<std::vector<int>> incident(vertex_count);
-            for (int face = 0; face < faces.rows(); ++face) {
+            for (int face = 0; face < surface.face_count; ++face) {
                 for (int local = 0; local < 3; ++local) {
                     const int neighbor = surface.adjacent(face, local);
                     if (!seams(face, local) || neighbor > face) {
                         continue;
                     }
-                    for (int vertex : {faces(face, local), faces(face, (local + 1) % 3)}) {
+                    for (int vertex : {surface.vertex(face, local), surface.vertex(face, (local + 1) % 3)}) {
                         ++degree(vertex);
                         incident[vertex].push_back(3 * face + local);
                     }
@@ -111,7 +110,7 @@ namespace geolio::miq
                         continue;
                     }
                     seams(face, local) = seams(neighbor, opposite) = 0;
-                    for (int endpoint : {faces(face, local), faces(face, (local + 1) % 3)}) {
+                    for (int endpoint : {surface.vertex(face, local), surface.vertex(face, (local + 1) % 3)}) {
                         if (--degree(endpoint) == 1) {
                             leaves.push(endpoint);
                         }
@@ -122,25 +121,25 @@ namespace geolio::miq
         }
     }
 
-    Field comb_field(
-        const Eigen::MatrixXd& vertices,
-        const Eigen::MatrixXi& faces,
-        const Surface& surface,
+    CrossFieldMatching CrossFieldMatching::compute(
+        const miq::Surface& surface,
         const Eigen::MatrixXd& first,
         const Eigen::MatrixXd& second
         ) {
-        if (first.rows() != faces.rows() || second.rows() != faces.rows() ||
-            first.cols() != 3 || second.cols() != 3 || !first.allFinite() || !second.allFinite()) {
+        if (first.rows() != surface.face_count || second.rows() != surface.face_count || first.cols() != 3 ||
+            second.cols() != 3 || !first.allFinite() || !second.allFinite()) {
             LOG::Fail(std::invalid_argument("MIQ expects two finite XYZ directions per triangle"));
         }
-        Eigen::MatrixXd tangent(faces.rows(), 3), bitangent(faces.rows(), 3);
-        Eigen::MatrixXd bisector(faces.rows(), 3), perpendicular(faces.rows(), 3);
+        Eigen::MatrixXd tangent(surface.face_count, 3), bitangent(surface.face_count, 3);
+        Eigen::MatrixXd bisector(surface.face_count, 3), perpendicular(surface.face_count, 3);
         const auto angle = [&](int face, const Eigen::Vector3d& direction) {
             return std::atan2(bitangent.row(face).dot(direction), tangent.row(face).dot(direction));
         };
-        for (int face = 0; face < faces.rows(); ++face) {
-            const Eigen::Vector3d edge = vertices.row(faces(face, 1)) - vertices.row(faces(face, 0));
-            const Eigen::Vector3d other = vertices.row(faces(face, 2)) - vertices.row(faces(face, 0));
+        for (int face = 0; face < surface.face_count; ++face) {
+            const Eigen::Vector3d edge =
+                surface.point(surface.vertex(face, 1)) - surface.point(surface.vertex(face, 0));
+            const Eigen::Vector3d other =
+                surface.point(surface.vertex(face, 2)) - surface.point(surface.vertex(face, 0));
             const Eigen::Vector3d axis = edge.normalized();
             tangent.row(face) = axis;
             bitangent.row(face) = axis.cross(other).normalized().cross(axis).normalized();
@@ -172,13 +171,13 @@ namespace geolio::miq
             return true;
         });
 
-        Field field;
-        field.first.resize(faces.rows(), 3);
-        field.second.resize(faces.rows(), 3);
-        field.mismatch.setZero(faces.rows(), 3);
-        field.singular.setZero(vertices.rows());
-        std::vector<bool> boundary(vertices.rows(), false);
-        for (int face = 0; face < faces.rows(); ++face) {
+        CrossFieldMatching field;
+        field.first.resize(surface.face_count, 3);
+        field.second.resize(surface.face_count, 3);
+        field.mismatch.setZero(surface.face_count, 3);
+        field.singular.setZero(surface.vertex_count);
+        std::vector<bool> boundary(surface.vertex_count, false);
+        for (int face = 0; face < surface.face_count; ++face) {
             // Select the original signed axes immediately on either side of the combed bisector.
             const std::array<Eigen::Vector3d, 4> axes = {
                 first.row(face), -first.row(face), second.row(face), -second.row(face)
@@ -193,23 +192,23 @@ namespace geolio::miq
 
             for (int local = 0; local < 3; ++local) {
                 const int neighbor = surface.adjacent(face, local);
-                const int vertex = faces(face, local);
+                const int vertex = surface.vertex(face, local);
                 if (neighbor < 0) {
                     boundary[vertex] = true;
                     continue;
                 }
                 const Eigen::Vector3d direction = transported(neighbor, face);
-                const double difference = std::atan2(direction.dot(perpendicular.row(face)),
-                                                     direction.dot(bisector.row(face)));
+                const double difference =
+                    std::atan2(direction.dot(perpendicular.row(face)), direction.dot(bisector.row(face)));
                 const int turns = (4 + static_cast<int>(std::floor(difference / quarter + 0.5))) % 4;
                 field.mismatch(face, local) = turns;
                 field.singular(vertex) = (field.singular(vertex) + turns) % 4;
             }
         }
-        for (int vertex = 0; vertex < vertices.rows(); ++vertex) {
+        for (int vertex = 0; vertex < surface.vertex_count; ++vertex) {
             field.singular(vertex) = !boundary[vertex] && field.singular(vertex) != 0;
         }
-        field.seams = cut_graph(surface, faces, field.mismatch, vertices.rows());
+        field.seams = cut_graph(surface, field.mismatch, surface.vertex_count);
         return field;
     }
 }

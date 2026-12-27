@@ -4,7 +4,7 @@
 //
 #ifndef GEOLIO_MIQ_H
 #define GEOLIO_MIQ_H
-#include <Eigen/Core>
+#include "details/surface.h"
 #include <vector>
 #include <geogram/mesh/mesh.h>
 
@@ -22,22 +22,19 @@ namespace geolio
      *            2. the parametrization is solved on the mesh cut along the
      *               field's singularities, with one integer variable per cut
      *               (`compute`).
-     *          The parameters of both steps are public members: the ones of the
-     *          second step mirror the arguments of `geolio::miq::miq`.
+     *          Solver settings are public members.
      *
      * @note The object refers to the mesh and to the UV attribute it was built
-     *       with; both must outlive it. The geometry is copied once by the
-     *       constructor, so the mesh topology must not change afterwards.
+     *       with; both must outlive it. Geometry is read directly from the mesh. The
+     *       geometry and topology must remain fixed for the solver lifetime.
      */
     class MixedIntegerQuadrangulation {
     public:
         /**
          * @brief Binds the computation to a mesh and to its per-corner UV attribute.
          *
-         * @details Copies the vertex positions (2D points are padded with z = 0) and
-         *          the facet vertex indices into the Eigen matrices used by the MIQ
-         *          backend. Nothing is solved here: call `initialize_cross_field` (or
-         *          let `compute` do it) and `compute` afterwards.
+         * @details Validates triangles and caches connectivity and normals. Planar
+         *          points are read with z = 0. No mesh attributes are created.
          *
          * @param[in] mesh Nonempty, consistently oriented triangle manifold to parameterize. Its facets must already be
          *            simplices and its vertices 2D or 3D.
@@ -136,7 +133,8 @@ namespace geolio
         /// values mean finer quads (the gradient is divided by the mesh's bounding-box
         /// diagonal by the backend).
         double scale = 30.0;
-        /// Weight applied during the stiffness iterations that repair flipped facets.
+        /// Compatibility setting. The original implementation caps each
+        /// stiffening increment at 5 regardless of this value.
         double stiffness = 5.0;
         /// Whether all integer variables are rounded greedily at once: faster, lower
         /// quality than the local rounding controlled by local_iter.
@@ -177,26 +175,13 @@ namespace geolio
         void get_cross_field(std::vector<double>& crosses);
 
     protected:
-        /**
-         * @brief Copies the mesh geometry and topology into the Eigen matrices.
-         *
-         * @details `V_` receives the vertex positions, with z = 0 added for 2D meshes
-         *          (MIQ works in 3D); `F_` receives the three vertex indices of every
-         *          facet in local corner order. Called once by the constructor, since
-         *          the mesh topology is not expected to change afterwards.
-         *
-         * @pre The mesh vertices are 2D or 3D.
-         */
-        void initialize_mesh_vectors();
-
         const GEO::Mesh& mesh_;
         GEO::Attribute<double>& mesh_fc_uv_;
-
-        Eigen::MatrixXd V_;
-        Eigen::MatrixXi F_;
         Eigen::MatrixXd PD1_, PD2_;
 
     private:
+        const miq::Surface surface_;
+
         /// Validate caller-supplied face and local edge indices before solver access.
         void validate_features() const;
     };

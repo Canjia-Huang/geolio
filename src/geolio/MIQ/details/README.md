@@ -1,6 +1,6 @@
 # MIQ backend provenance
 
-The miq and nrosy files in this directory are adaptations of the `copyleft/comiso` module of
+The miq files here and the nrosy files in the parent directory are adaptations of the `copyleft/comiso` module of
 [libigl](https://github.com/libigl/libigl), the library they carry their MPL 2.0
 headers from. They are vendored instead of being consumed from an installed
 libigl because libigl **removed the whole module** from its `main` branch on
@@ -12,21 +12,16 @@ clean-up of the MIQ code itself is `75d60e40` (2018-10-24).
 | File | Upstream path | Contents |
 |------|---------------|----------|
 | `miq.h`, `miq.cpp` | `include/igl/copyleft/comiso/miq.{h,cpp}` | Mixed-integer quadrangulation (Bommes, Zimmer, Kobbelt, SIGGRAPH 2009): seam extraction from the singularities, Poisson solve for the parametrization, mixed-integer rounding and stiffening. Based on Nico Pietroni's reference implementation. |
-| `nrosy.h`, `nrosy.cpp` | `include/igl/copyleft/comiso/nrosy.{h,cpp}` | N-RoSy field interpolation from a sparse set of face constraints, solved with CoMISo. Gives the 4-RoSy cross field consumed by `miq`. |
+| `../nrosy.h`, `../nrosy.cpp` | `include/igl/copyleft/comiso/nrosy.{h,cpp}` | N-RoSy field interpolation from a sparse set of face constraints, solved with CoMISo. Gives the 4-RoSy cross field consumed by `miq`. |
 
 Per-file copyright notices are the libigl ones (MIQ: Daniele Panozzo, Olga
 Diamanti, Kevin Walliman; N-RoSy: Daniele Panozzo, 2014).
 
 ## Relationship with upstream
 
-The copies come from a libigl snapshot **older than the 2018 MIQ clean-up**
-(`75d60e40`): `miq.cpp` still uses the pre-clean-up naming for the seam/system
-information, and the documentation comments in `miq.h`/`nrosy.h`
-are the pre-Doxygen ones of that period. Later upstream revisions up to v2.5.0
-(renamed members, Doxygen comments, `#include` style, ...) were never merged
-into this directory. To re-sync or diff a file, compare `miq.*` against libigl at `75d60e40^` (or an earlier revision) rather
-than against v2.5.0; `nrosy.*` correspond to the same period but were refactored
-more heavily (see below).
+The original copies predate the 2018 MIQ clean-up (`75d60e40`). For historical
+comparisons use `75d60e40^` or an earlier revision. Geolio refactored both
+implementations after import.
 
 The files were imported into geolio with commit `9a26988` ("feat: mixed integer
 quadrangulation (#35)") and moved to `details/` by `e75773b` ("refactor: MIQ
@@ -34,9 +29,27 @@ function to a class that is easier to extend").
 
 ## Local implementation
 
-The solver retains the original CoMISo rounding and stiffening stages. Geolio supplies the gauge constraint and optional boundary alignment. The unused upstream frame field solver was removed. The backend now lives in `geolio::miq`.
+The public MIQ entry point still binds a mesh and a corner UV attribute. The
+mesh must remain fixed. `geolio::miq::Surface` reads positions and corners
+directly and caches signed adjacency, edge numbering and normals once. The
+cache also works on unconnected facet adjacency without modifying the mesh.
+Cut copies are represented only by indices.
 
-`surface.cpp` and `field.cpp` implement the geometry, connectivity, field combing, seam generation, cut indexing and gradient assembly with Eigen. They follow the conventions checked against [libigl b41f1944](https://github.com/libigl/libigl/tree/b41f1944a703653ae0da81e6588650ba14c270ea). In particular, edge indices follow sorted endpoint pairs, a corner starts its outgoing edge, and combing traverses faces breadth first. The cut graph prunes leaves with a queue. Cut vertices follow face and corner order. Gradients are stacked by coordinate and the parameterization uses interleaved UV variables with a negative second right-hand side.
+- `Geolio::NRosy` exposes `geolio::NRosyField` in `../nrosy.h`. Each connected
+  component needs a constraint. The default is fourfold symmetry with CoMISo
+  multiple rounding. Vertex indices are optional. Fixed-edge jumps now use
+  the requested degree, which preserves the original fourfold convention.
+- `Geolio::CrossFieldMatching` exposes `geolio::CrossFieldMatching::compute`
+  in `../cross_field_matching.h`. It takes the same surface and two XYZ
+  matrices with one row per face. It needs no UV attribute or CoMISo.
+- `Geolio::MIQ` assembles the weighted triangle stiffness and both right-hand
+  sides directly into the solver buffers. For basis gradients g_i, the local
+  entry is area times stiffness times dot(g_i, g_j). The UV variables are
+  interleaved and the second right-hand side is negated. XYZ contributions
+  accumulate in the previous sparse product order. Each hard edge contributes
+  two nonzeros. Stiffening retains the historical fixed increment cap of 5.
+
+The surface and matching code follow the conventions checked against [libigl b41f1944](https://github.com/libigl/libigl/tree/b41f1944a703653ae0da81e6588650ba14c270ea). In particular, edge indices follow sorted endpoint pairs, a corner starts its outgoing edge, and combing traverses faces breadth first. The cut graph prunes leaves with a queue. Cut vertices follow face and corner order.
 
 See the [offline reference](../../../../tests/data/miq_reference/README.md) for regeneration and coverage. Neither the normal build nor the test suite requires libigl.
 
