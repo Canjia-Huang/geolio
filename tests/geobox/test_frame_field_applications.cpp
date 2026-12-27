@@ -73,6 +73,7 @@ namespace geolio::test
         using Application::draw_window_contents;
         using Application::message_;
         using Application::make_grid;
+        using Application::include_cut_faces_;
         using Application::mode_;
         using Application::perform;
         using Application::scale_;
@@ -108,6 +109,33 @@ namespace geolio::test
         EXPECT_EQ(points->mesh().vertices.nb(), 2u);
         EXPECT_EQ(points->mesh().edges.nb(), 0u);
         EXPECT_EQ(points->displayed_attribute(), "vertices.is_grid_point");
+    }
+
+    TEST(FrameFieldApplications, BothCubeCoverPreviewsIncludeCutsByDefault) {
+        geobox::ApplicationObjects scene;
+        const auto source = make_frame_source();
+        const auto& mesh = source->mesh();
+        GEO::Attribute<GEO::vec3> uvw(mesh.cell_corners.attributes(), "test_uvw");
+        for (const auto t : mesh.cells)
+            for (GEO::index_t i = 0; i < 4; ++i)
+                uvw[mesh.cells.corner(t, i)] = mesh.vertices.point(mesh.cells.vertex(t, i)) + GEO::vec3(t, 0, 0);
+
+        const auto check = [&](auto& panel) {
+            const auto grid = panel.make_grid(mesh, uvw, "sample");
+            ASSERT_TRUE(grid);
+            EXPECT_EQ(grid->mesh().facets.nb(), 1u);
+            EXPECT_EQ(grid->displayed_attribute(), "edges.grid_axis");
+            EXPECT_FLOAT_EQ(grid->surface_alpha(), 1.f);
+            panel.include_cut_faces_ = false;
+            const auto lines = panel.make_grid(mesh, uvw, "sample");
+            ASSERT_TRUE(lines);
+            EXPECT_EQ(lines->mesh().facets.nb(), 0u);
+            EXPECT_EQ(lines->mesh().edges.nb(), grid->mesh().edges.nb());
+        };
+        CubeCoverPanel cover(scene);
+        AlgoHexCoverPanel algohex(scene);
+        check(cover);
+        check(algohex);
     }
 
     struct GridPanel : geobox::ExtractIntegerGridApplication {

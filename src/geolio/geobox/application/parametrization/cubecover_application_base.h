@@ -170,7 +170,7 @@ namespace geolio::geobox
 
         std::weak_ptr<MeshObject> selected_mesh_;
         std::weak_ptr<DirectionalObject> selected_field_;
-        bool include_cut_faces_ = false;
+        bool include_cut_faces_ = true;
         std::string message_;
         double scale_ = 1.;
         const std::string attribute_;
