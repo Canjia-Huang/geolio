@@ -113,6 +113,7 @@ namespace geolio::test
     struct GridPanel : geobox::ExtractIntegerGridApplication {
         using ExtractIntegerGridApplication::ExtractIntegerGridApplication;
         using ExtractIntegerGridApplication::compatible;
+        using ExtractIntegerGridApplication::include_cut_faces_;
         using ExtractIntegerGridApplication::draw_window_contents;
         using ExtractIntegerGridApplication::message_;
         using ExtractIntegerGridApplication::perform;
@@ -162,11 +163,28 @@ namespace geolio::test
         EXPECT_FALSE(source->visible());
         EXPECT_EQ(uvw[1].x, 2.0);
         source->set_visible(true);
+        // Both charts miss the lattice. A fractional translation still gives a visible cut.
+        EXPECT_FALSE(panel.include_cut_faces_);
+        panel.include_cut_faces_ = true;
+        for (const auto t : mesh.cells) {
+            for (GEO::index_t j = 0; j < 4; ++j) {
+                const auto& p = mesh.vertices.point(mesh.cells.vertex(t, j));
+                uvw[mesh.cells.corner(t, j)] = GEO::vec3(0.5 + 0.1 * t, 0.5, 0.5) + 0.1 * p;
+            }
+        }
+        panel.perform(source);
+        ASSERT_EQ(scene.size(), 3u) << panel.message_;
+        const auto cuts = std::dynamic_pointer_cast<geobox::MeshObject>(scene.back());
+        ASSERT_TRUE(cuts);
+        EXPECT_EQ(cuts->mesh().facets.nb(), 1u);
+        EXPECT_EQ(cuts->mesh().edges.nb(), 0u);
+        EXPECT_GT(cuts->surface_transparency(), 0.f);
+        source->set_visible(true);
         uvw.destroy();
         panel.perform(source);
         EXPECT_FALSE(attributes.is_defined("uvw"));
         EXPECT_TRUE(source->visible());
-        EXPECT_EQ(scene.size(), 2u);
+        EXPECT_EQ(scene.size(), 3u);
     }
 
     TEST(FrameFieldApplications, ParametrizationMenu) {

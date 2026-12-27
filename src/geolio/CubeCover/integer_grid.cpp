@@ -159,12 +159,72 @@ namespace geolio
             std::map<std::array<double, 3>, GEO::index_t> vertices_;
             GEO::index_t planes_ = 0, lines_ = 0;
         };
+
+        /// Compare the two charts at the same physical vertices, regardless of
+        /// local winding. Keep cut geometry separate from grid line endpoints.
+        void append_cut_faces(
+            const GEO::Mesh& mesh,
+            const GEO::Attribute<GEO::vec3>& uvw,
+            Wireframe& wire,
+            GEO::Attribute<GEO::index_t>& vertex_cell
+            ) {
+            const auto& cells = mesh.cells;
+            using Triangle = std::array<GEO::index_t, 3>;
+            std::map<Triangle, GEO::index_t> owners;
+            GEO::Attribute<GEO::index_t> first(wire.mesh.facets.attributes(), "cell_index");
+            GEO::Attribute<GEO::index_t> second(wire.mesh.facets.attributes(), "adjacent_cell_index");
+            const auto parameter = [&](const GEO::index_t cell, const GEO::index_t vertex) -> const GEO::vec3& {
+                GEO::index_t local = 0;
+                while (local < 3 && cells.vertex(cell, local) != vertex) ++local;
+                return uvw[cells.corner(cell, local)];
+            };
+            for (const auto cell : cells) {
+                for (GEO::index_t f = 0; f < 4; ++f) {
+                    Triangle face;
+                    for (GEO::index_t j = 0; j < 3; ++j)
+                        face[j] = cells.facet_vertex(cell, f, j);
+                    auto key = face;
+                    std::sort(key.begin(), key.end());
+                    const auto [it, inserted] = owners.emplace(key, cell);
+                    if (inserted) continue;
+                    const auto other = it->second;
+                    if (other == GEO::NO_CELL || other == cell)
+                        LOG::Fail(std::invalid_argument("Invalid or non-manifold tetrahedral face"));
+                    it->second = GEO::NO_CELL;
+                    bool cut = false;
+                    for (const auto v : face) {
+                        const auto difference = parameter(cell, v) - parameter(other, v);
+                        for (GEO::index_t k = 0; k < 3; ++k)
+                            cut |= std::abs(difference[k]) > grid_tolerance;
+                    }
+                    if (!cut) continue;
+
+                    if (wire.mesh.vertices.nb() > preview_limit - 3)
+                        LOG::Fail(std::length_error("Cut faces exceed the integer grid preview limit"));
+                    const auto base = wire.mesh.vertices.nb();
+                    for (const auto v : face) {
+                        GEO::vec3 xyz;
+                        for (GEO::index_t k = 0; k < 3; ++k)
+                            xyz[k] = mesh.vertices.single_precision()
+                                ? mesh.vertices.single_precision_point_ptr(v)[k]
+                                : mesh.vertices.point_ptr(v)[k];
+                        const auto id = wire.mesh.vertices.create_vertex(xyz);
+                        wire.grid_point[id] = 0;
+                        vertex_cell[id] = cell;
+                    }
+                    const auto facet = wire.mesh.facets.create_triangle(base, base + 1, base + 2);
+                    first[facet] = cell;
+                    second[facet] = other;
+                }
+            }
+        }
     }
 
     void extract_integer_grid(
         const GEO::Mesh& mesh,
         GEO::Attribute<GEO::vec3>& uvw,
-        GEO::Mesh& output
+        GEO::Mesh& output,
+        const bool include_cut_faces
         ) {
         if (&mesh == &output || mesh.vertices.dimension() != 3 || !mesh.cells.are_simplices() || !uvw.is_bound() ||
             uvw.manager() != &mesh.cell_corners.attributes() ||
@@ -213,6 +273,7 @@ namespace geolio
         }
         if (skipped)
             LOG::WARN("Skipped {} singular UVW charts in the integer grid preview.", skipped);
+        if (include_cut_faces) append_cut_faces(mesh, uvw, wire, vertex_cell);
         output.copy(wire.mesh, true);
     }
 }

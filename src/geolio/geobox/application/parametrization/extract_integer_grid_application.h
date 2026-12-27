@@ -31,6 +31,9 @@ namespace geolio::geobox
             if (draw_attribute_selector(selected_uvw_, *source, compatible, "UVW"))
                 message_.clear();
             if (selected_uvw_.subelements == GEO::MESH_NONE) return;
+            ImGui::Checkbox("Include cut faces", &include_cut_faces_);
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("Show interior triangles where the UVW coordinates differ across the face.");
             ImGui::TextWrapped("New wireframe colored by edges.grid_axis (0 = U, 1 = V, 2 = W).");
             if (ImGui::Button("Perform", ImVec2(-1, 0))) perform(source);
             if (!message_.empty()) ImGui::TextWrapped("%s", message_.c_str());
@@ -52,13 +55,15 @@ namespace geolio::geobox
                     message_ = "The selected UVW attribute is no longer available.";
                     return;
                 }
-                const auto grid = make_integer_grid_preview(mesh, uvw, title);
+                const auto grid = make_integer_grid_preview(mesh, uvw, title, include_cut_faces_);
                 if (!grid) {
                     message_ = "No integer grid points or lines in these charts.";
                     return;
                 }
                 message_ = "Grid vertices: " + std::to_string(grid->mesh().vertices.nb()) +
                            ". Grid edges: " + std::to_string(grid->mesh().edges.nb());
+                if (include_cut_faces_)
+                    message_ += " Cut faces: " + std::to_string(grid->mesh().facets.nb());
                 objects_.push_back(grid);
                 source->set_visible(false);
             } catch (const std::exception& error) {
@@ -68,6 +73,7 @@ namespace geolio::geobox
 
         std::weak_ptr<MeshObject> selected_mesh_;
         MeshObject::AttributeInfo selected_uvw_;
+        bool include_cut_faces_ = false;
         std::string message_;
     };
 }

@@ -82,6 +82,9 @@ namespace geolio::geobox
                 ImGui::Checkbox("CoMISo multiple rounding", &comiso_);
 #endif
             ImGui::TextWrapped("Output: cell_corners.%s (replaced on success).", attribute_.c_str());
+            ImGui::Checkbox("Include cut faces", &include_cut_faces_);
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("Show interior triangles where the UVW coordinates differ across the face.");
             ImGui::TextWrapped("New wireframe colored by edges.grid_axis (0 = U, 1 = V, 2 = W).");
             const auto* error = settings_error();
             if (error)
@@ -98,7 +101,8 @@ namespace geolio::geobox
             GEO::Attribute<GEO::vec3>& uvw,
             const std::string& source_name
             ) const {
-            return make_integer_grid_preview(mesh, uvw, result_name(application_name_ + " Grid", source_name));
+            return make_integer_grid_preview(
+                mesh, uvw, result_name(application_name_ + " Grid", source_name), include_cut_faces_);
         }
 
         /// Publish UVW to the source and add a separate visible wireframe to the scene.
@@ -142,6 +146,8 @@ namespace geolio::geobox
                 auto summary = "Updated " + name + ". Inverted or flat cells: " + std::to_string(invalid);
                 if (grid) {
                     summary += ". Grid edges: " + std::to_string(grid->mesh().edges.nb());
+                    if (include_cut_faces_)
+                        summary += ". Cut faces: " + std::to_string(grid->mesh().facets.nb());
                     objects_.reserve(objects_.size() + 1);
                 } else {
                     summary += ". No integer grid points or lines in these charts.";
@@ -164,6 +170,7 @@ namespace geolio::geobox
 
         std::weak_ptr<MeshObject> selected_mesh_;
         std::weak_ptr<DirectionalObject> selected_field_;
+        bool include_cut_faces_ = false;
         std::string message_;
         double scale_ = 1.;
         const std::string attribute_;

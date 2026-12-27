@@ -18,14 +18,16 @@ namespace geolio::geobox
     [[nodiscard]] inline std::shared_ptr<MeshObject> make_integer_grid_preview(
         const GEO::Mesh& mesh,
         GEO::Attribute<GEO::vec3>& uvw,
-        const std::string& title
+        const std::string& title,
+        const bool include_cut_faces
         ) {
         GEO::Mesh wireframe;
-        extract_integer_grid(mesh, uvw, wireframe);
+        extract_integer_grid(mesh, uvw, wireframe, include_cut_faces);
         if (wireframe.vertices.nb() == 0)
             return nullptr;
 
         const auto grid = std::make_shared<MeshObject>(title, "", wireframe);
+        if (wireframe.facets.nb()) grid->set_surface_transparency(0.55f);
         // A chart touching an integer triple may contribute only a point.
         const auto* attribute = wireframe.edges.nb() ? "edges.grid_axis" : "vertices.is_grid_point";
         if (!grid->display_attribute(attribute))

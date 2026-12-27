@@ -28,6 +28,47 @@ namespace geolio::test
         }
     };
 
+    TEST_F(IntegerGridTest, CutFacesMatchSourceVerticesWithoutAdjacency) {
+        mesh.vertices.create_vertex(GEO::vec3(0, 0, -1));
+        mesh.cells.create_tet(0, 2, 1, 4);
+        assign(1, 0);
+        uvw[mesh.cells.corner(1, 1)].x += 1e-10;
+        extract_integer_grid(mesh, uvw, wire, true);
+        EXPECT_EQ(wire.facets.nb(), 0u);
+        // Rotate the second chart by a quarter turn about W. The origin agrees.
+        for (GEO::index_t j = 0; j < 4; ++j) {
+            auto& p = uvw[mesh.cells.corner(1, j)];
+            p = GEO::vec3(-p.y, p.x, p.z);
+        }
+        extract_integer_grid(mesh, uvw, wire);
+        EXPECT_EQ(wire.facets.nb(), 0u);
+        const auto vertices = wire.vertices.nb();
+        const auto edges = wire.edges.nb();
+        extract_integer_grid(mesh, uvw, wire, true);
+        ASSERT_EQ(wire.facets.nb(), 1u);
+        EXPECT_EQ(wire.vertices.nb(), vertices + 3);
+        EXPECT_EQ(wire.edges.nb(), edges);
+        GEO::Attribute<GEO::index_t> owner(wire.facets.attributes(), "cell_index");
+        GEO::Attribute<GEO::index_t> other(wire.facets.attributes(), "adjacent_cell_index");
+        EXPECT_EQ(owner[0], 1u);
+        EXPECT_EQ(other[0], 0u);
+        GEO::Attribute<GEO::index_t> marked(wire.vertices.attributes(), "is_grid_point");
+        for (GEO::index_t j = 0; j < 3; ++j) {
+            const auto v = wire.facets.vertex(0, j);
+            EXPECT_EQ(marked[v], 0u);
+            EXPECT_EQ(wire.vertices.point(v).z, 0.);
+        }
+        EXPECT_EQ(mesh.cells.tet_adjacent(0, 3), GEO::NO_CELL);
+        EXPECT_EQ(mesh.facets.nb(), 0u);
+
+        // Three incident tetrahedra are ambiguous. Preserve the previous output.
+        mesh.vertices.create_vertex(GEO::vec3(0, 0, 2));
+        mesh.cells.create_tet(0, 1, 2, 5);
+        assign(1, 0);
+        EXPECT_THROW(extract_integer_grid(mesh, uvw, wire, true), std::invalid_argument);
+        EXPECT_EQ(wire.facets.nb(), 1u);
+    }
+
     TEST_F(IntegerGridTest, IntegerSimplex) {
         assign(2, 0);
         extract_integer_grid(mesh, uvw, wire);
