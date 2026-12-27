@@ -110,16 +110,76 @@ namespace geolio::test
         EXPECT_EQ(points->displayed_attribute(), "vertices.is_grid_point");
     }
 
+    struct GridPanel : geobox::ExtractIntegerGridApplication {
+        using ExtractIntegerGridApplication::ExtractIntegerGridApplication;
+        using ExtractIntegerGridApplication::compatible;
+        using ExtractIntegerGridApplication::draw_window_contents;
+        using ExtractIntegerGridApplication::message_;
+        using ExtractIntegerGridApplication::perform;
+        using ExtractIntegerGridApplication::selected_uvw_;
+        using ExtractIntegerGridApplication::slider_width_;
+    };
+
+    TEST(FrameFieldApplications, ExtractGridFromStoredChartsWithoutField) {
+        const auto source = make_frame_source();
+        geobox::ApplicationObjects scene{source};
+        GridPanel panel(scene);
+        auto& mesh = source->mesh();
+        auto& attributes = mesh.cell_corners.attributes();
+        GEO::Attribute<double> scalar(attributes, "scalar");
+        GEO::Attribute<double> wrong_domain;
+        wrong_domain.create_vector_attribute(mesh.vertices.attributes(), "uvw", 3);
+        for (const auto& info : source->attribute_infos())
+            EXPECT_FALSE(panel.compatible(info));
+        panel.perform(source);
+        EXPECT_EQ(scene.size(), 1u);
+        EXPECT_TRUE(source->visible());
+
+        GEO::Attribute<GEO::vec3> uvw(attributes, "uvw");
+        for (const auto t : mesh.cells) {
+            for (GEO::index_t j = 0; j < 4; ++j) {
+                const auto& p = mesh.vertices.point(mesh.cells.vertex(t, j));
+                uvw[mesh.cells.corner(t, j)] = GEO::vec3(0.5, 0.5, 0.5) + 0.1 * p;
+            }
+        }
+        for (const auto& info : source->attribute_infos())
+            if (panel.compatible(info)) panel.selected_uvw_ = info;
+        ASSERT_EQ(panel.selected_uvw_.full_name(), "cell_corners.uvw");
+        panel.perform(source);
+        EXPECT_EQ(scene.size(), 1u);
+        EXPECT_TRUE(source->visible());
+        for (const auto t : mesh.cells)
+            for (GEO::index_t j = 0; j < 4; ++j)
+                uvw[mesh.cells.corner(t, j)] = 2.0 * mesh.vertices.point(mesh.cells.vertex(t, j));
+        panel.perform(source);
+        ASSERT_EQ(scene.size(), 2u) << panel.message_;
+        const auto grid = std::dynamic_pointer_cast<geobox::MeshObject>(scene.back());
+        ASSERT_TRUE(grid);
+        EXPECT_EQ(grid->name(), "Integer Grid (sample)");
+        EXPECT_EQ(grid->displayed_attribute(), "edges.grid_axis");
+        EXPECT_EQ(grid->mesh().edges.nb(), 24u);
+        EXPECT_EQ(grid->mesh().vertices.nb(), 20u);
+        EXPECT_FALSE(source->visible());
+        EXPECT_EQ(uvw[1].x, 2.0);
+        source->set_visible(true);
+        uvw.destroy();
+        panel.perform(source);
+        EXPECT_FALSE(attributes.is_defined("uvw"));
+        EXPECT_TRUE(source->visible());
+        EXPECT_EQ(scene.size(), 2u);
+    }
+
     TEST(FrameFieldApplications, ParametrizationMenu) {
         geobox::register_additional_Applications();
         geobox::ApplicationObjects scene;
-        std::set<std::string> expected{"CubeCover", "AlgoHex CubeCover"};
+        std::set<std::string> expected{"CubeCover", "AlgoHex CubeCover", "Extract Integer Grid"};
 #ifdef GEOLIO_ENABLE_MIQ
         expected.insert("Mixed Integer Quadrangulation");
 #endif
         for (const auto& entry : geobox::BaseApplicationRegistry::instance().entries()) {
             const auto name = entry.creator(entry.menu_path, scene)->application_name();
-            if (name == "CubeCover" || name == "AlgoHex CubeCover" || name == "Mixed Integer Quadrangulation") {
+            if (name == "CubeCover" || name == "AlgoHex CubeCover" ||
+                name == "Extract Integer Grid" || name == "Mixed Integer Quadrangulation") {
                 EXPECT_EQ(entry.menu_path, std::vector<std::string>{"parametrization"}) << name;
                 EXPECT_EQ(expected.erase(name), 1u) << name;
             }
@@ -338,13 +398,13 @@ namespace geolio::test
         CubeCoverPanel cover(scene);
         // With no field the selector hint must be the last item, with no controls below.
         AlgoHexCoverPanel algohex_cover(scene);
-        const auto check_missing_field = [](auto& panel) {
+        const auto check_missing_field = [](auto& panel, const char* hint = "No `Field` object available.") {
             ImGui::NewFrame();
             ImGui::SetNextWindowSize(ImVec2(480,580));
             ImGui::Begin(panel.application_name().c_str());
             panel.slider_width_ = 180;
             panel.draw_window_contents();
-            EXPECT_EQ(ImGui::GetItemRectSize().x, ImGui::CalcTextSize("No `Field` object available.").x);
+            EXPECT_EQ(ImGui::GetItemRectSize().x, ImGui::CalcTextSize(hint).x);
             ImGui::End();
             ImGui::EndFrame();
         };
@@ -354,6 +414,8 @@ namespace geolio::test
             using FieldSingularitiesApplication::slider_width_;
         };
         SingularitiesPanel singularities(scene);
+        GridPanel grid(scene);
+        check_missing_field(grid, "No matching `UVW`.");
         check_missing_field(singularities);
         check_missing_field(cover);
         check_missing_field(algohex_cover);
@@ -366,6 +428,9 @@ namespace geolio::test
         cover.scale_ = 3.;
         click_perform(cover);
         EXPECT_EQ(scene.back()->name(), "CubeCover Grid (sample)");
+        click_perform(grid);
+        EXPECT_EQ(grid.selected_uvw_.name, "cubecover_uvw");
+        EXPECT_EQ(scene.back()->name(), "Integer Grid (sample)");
         algohex_cover.scale_ = 3.;
         click_perform(algohex_cover);
         EXPECT_EQ(scene.back()->name(), "AlgoHex CubeCover Grid (sample)");

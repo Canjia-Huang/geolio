@@ -1,9 +1,8 @@
 #pragma once
 
 #include <geolio/CubeCover/cubecover.h>
-#include <geolio/CubeCover/integer_grid.h>
+#include "integer_grid_preview.h"
 #include <geolio/common/log.h>
-#include <geolio/geobox/colormap.h>
 #include <geolio/geobox/application/base_application.h>
 #include <algorithm>
 #include <cmath>
@@ -46,8 +45,7 @@ namespace geolio::geobox
             ) const = 0;
 
         [[nodiscard]] static bool accepts(const GEO::Mesh& mesh) {
-            return mesh.vertices.dimension() == 3 && mesh.vertices.nb() &&
-                   mesh.cells.nb() && mesh.cells.are_simplices();
+            return accepts_integer_grid_mesh(mesh);
         }
 
         /// A frame has three XYZ axes on each cell of this exact mesh.
@@ -101,21 +99,7 @@ namespace geolio::geobox
             const GEO::Attribute<double>& uvw,
             const std::string& source_name
             ) const {
-            GEO::Mesh wireframe;
-            extract_integer_grid(mesh, uvw, wireframe);
-            if (wireframe.vertices.nb() == 0)
-                return nullptr;
-
-            const auto grid = std::make_shared<MeshObject>(
-                result_name(application_name_ + " Grid", source_name), "", wireframe);
-            // A chart touching an integer triple may contribute only a point.
-            const auto* attribute = wireframe.edges.nb() ? "edges.grid_axis" : "vertices.is_grid_point";
-            if (!grid->display_attribute(attribute))
-                LOG::Fail(std::runtime_error("Cannot display the CubeCover grid attribute."));
-            // Match the second entry in the attribute palette (currently rainbow).
-            if (const auto* second = ColormapLibrary::instance().colormap(1))
-                grid->set_colormap(second->name);
-            return grid;
+            return make_integer_grid_preview(mesh, uvw, result_name(application_name_ + " Grid", source_name));
         }
 
         /// Publish UVW to the source and add a separate visible wireframe to the scene.

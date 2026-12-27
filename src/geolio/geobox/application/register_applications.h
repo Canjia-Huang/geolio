@@ -8,6 +8,7 @@
 #include "attributes/local_feature_size_application.h"
 #include "mesh/local_operation_optimization_application.h"
 #include "parametrization/cubecover_application.h"
+#include "parametrization/extract_integer_grid_application.h"
 #include "parametrization/algohex_cubecover_application.h"
 #include "mesh/mesh_clean_application.h"
 #include "mesh/mesh_compute_border_application.h"
@@ -80,6 +81,7 @@ namespace geolio::geobox
 #endif
         geolio_register_BaseApplication_creator(CubeCoverApplication,                   "parametrization");
         geolio_register_BaseApplication_creator(AlgoHexCubeCoverApplication,            "parametrization");
+        geolio_register_BaseApplication_creator(ExtractIntegerGridApplication,          "parametrization");
     }
 }
 
