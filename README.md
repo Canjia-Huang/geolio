@@ -32,7 +32,7 @@ cmake --build build --config Release --parallel
 | Option | Default | Description |
 | --- | --- | --- |
 | `GEOLIO_BUILD_TESTS` | `ON` (standalone only) | Build tests |
-| `GEOLIO_ENABLE_COMISO` | `ON` | Fetch CoMISo and build MIQ |
+| `GEOLIO_ENABLE_COMISO` | `ON` | Fetch CoMISo and build N-RoSy and MIQ |
 | `GEOLIO_ENABLE_LBFGS_LITE` | `OFF` | Fetch and enable LBFGS-Lite |
 
 ## Using Geolio as a submodule

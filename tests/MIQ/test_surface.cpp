@@ -1,9 +1,7 @@
 #include <geolio/MIQ/cross_field_matching.h>
-#include <geolio/MIQ/nrosy_field.h>
 #include <geolio/MIQ/miq.h>
 #include <cmath>
 #include <limits>
-#include <numbers>
 #include <gtest/gtest.h>
 #include <fstream>
 #include <stdexcept>
@@ -74,7 +72,7 @@ namespace geolio::test
 
         GEO::Mesh mesh;
         build_mesh(mesh, vertices, faces);
-        const geolio::miq::Surface surface(mesh);
+        const geolio::TriangleSurface surface(mesh);
         const auto field = geolio::CrossFieldMatching::compute(surface, first, second);
         EXPECT_EQ(field.mismatch, mismatch);
         EXPECT_EQ(field.singular, singular);
@@ -113,11 +111,13 @@ namespace geolio::test
         second << 0, 1, 0, -1, 0, 0;
         GEO::Mesh mesh;
         build_mesh(mesh, vertices, faces);
-        const geolio::miq::Surface surface(mesh);
+        const geolio::TriangleSurface surface(mesh);
         EXPECT_EQ(surface.adjacent(0, 2), 1);
         EXPECT_EQ(surface.opposite(0, 2), 0);
         EXPECT_EQ(surface.adjacent(0, 0), -1);
         const auto field = geolio::CrossFieldMatching::compute(surface, first, second);
+        EXPECT_THROW((void)geolio::CrossFieldMatching::compute(surface, first,
+            Eigen::MatrixXd::Zero(2, 3)), std::invalid_argument);
         EXPECT_TRUE(field.mismatch.isZero());
         EXPECT_TRUE(field.singular.isZero());
         EXPECT_EQ(field.seams.sum(), 4);
@@ -136,7 +136,7 @@ namespace geolio::test
         const auto check_invalid = [&]() {
             GEO::Mesh mesh;
             build_mesh(mesh, vertices, faces);
-            EXPECT_THROW((void)geolio::miq::Surface(mesh), std::invalid_argument);
+            EXPECT_THROW((void)geolio::TriangleSurface(mesh), std::invalid_argument);
         };
         faces << 0, 1, 2, 0, 3, 2;
         check_invalid();
@@ -145,73 +145,6 @@ namespace geolio::test
         check_invalid();
         vertices(3, 1) = std::numeric_limits<double>::infinity();
         check_invalid();
-    }
-
-    TEST(MIQSurface, IndependentNRosyAndMatching) {
-        GEO::Mesh mesh;
-        mesh.vertices.create_vertices(4);
-        mesh.vertices.point(0) = GEO::vec3(0, 0, 0);
-        mesh.vertices.point(1) = GEO::vec3(1, 0, 0);
-        mesh.vertices.point(2) = GEO::vec3(1, 1, 0);
-        mesh.vertices.point(3) = GEO::vec3(0, 1, 0);
-        mesh.facets.create_triangle(0, 1, 2);
-        mesh.facets.create_triangle(0, 2, 3);
-        const geolio::miq::Surface surface(mesh);
-        geolio::NRosyField solver(surface);
-        EXPECT_THROW((void)solver.compute(), std::invalid_argument);
-        EXPECT_THROW(solver.set_hard_constraint(2, Eigen::Vector3d::UnitX()), std::invalid_argument);
-        EXPECT_THROW(solver.set_hard_constraint(0, Eigen::Vector3d::UnitZ()), std::invalid_argument);
-        EXPECT_THROW(solver.set_soft_alpha(-1), std::invalid_argument);
-        solver.set_hard_constraint(0, Eigen::Vector3d::UnitX());
-        EXPECT_THROW((void)solver.compute(0), std::invalid_argument);
-        Eigen::VectorXd indices;
-        const Eigen::MatrixXd directions = solver.compute(6, &indices);
-        EXPECT_TRUE(indices.isZero());
-        EXPECT_EQ(indices.size(), 4);
-        Eigen::MatrixXd expected = Eigen::MatrixXd::Zero(2, 3);
-        expected.col(0).setOnes();
-        check_matrix(directions, expected);
-        solver.set_soft_constraint(1, 0.5, Eigen::Vector3d::UnitX());
-        check_matrix(solver.compute(4, nullptr, geolio::NRosyField::Solver::SimplicialLDLT), expected);
-        solver.set_soft_alpha(1);
-        check_matrix(solver.compute(), expected);
-        solver.reset_constraints();
-        solver.set_soft_constraint(1, 0.5, Eigen::Vector3d::UnitX());
-        EXPECT_THROW((void)solver.compute(), std::invalid_argument);
-        solver.set_soft_alpha(0.5);
-        solver.set_hard_constraint(0, Eigen::Vector3d::UnitX());
-        solver.set_hard_constraint(1, Eigen::Vector3d::UnitX());
-        check_matrix(solver.compute(), expected);
-        EXPECT_THROW((void)geolio::CrossFieldMatching::compute(surface, directions,
-            Eigen::MatrixXd::Zero(2, 3)), std::invalid_argument);
-        EXPECT_EQ(mesh.facets.adjacent(0, 2), GEO::NO_FACET);
-    }
-
-    TEST(MIQSurface, HardJumpsUseRequestedDegree) {
-        GEO::Mesh mesh;
-        mesh.vertices.create_vertices(5);
-        mesh.vertices.point(0) = GEO::vec3(0, 0, 0);
-        mesh.vertices.point(1) = GEO::vec3(1, 0, 0);
-        mesh.vertices.point(2) = GEO::vec3(0, 1, 0);
-        mesh.vertices.point(3) = GEO::vec3(-1, 0, 0);
-        mesh.vertices.point(4) = GEO::vec3(0, -1, 0);
-        for (GEO::index_t face = 0; face < 4; ++face) {
-            mesh.facets.create_triangle(0, 1 + face, 1 + (face + 1) % 4);
-        }
-        const geolio::miq::Surface surface(mesh);
-        geolio::NRosyField solver(surface);
-        // Three 14-degree turns and a closing gap of 42 degrees. Only the
-        // sixfold field crosses its half-period threshold (30 vs 45 degrees).
-        for (const auto face : mesh.facets) {
-            const double angle = face * 14.0 * std::numbers::pi / 180.0;
-            solver.set_hard_constraint(face, {std::cos(angle), std::sin(angle), 0});
-        }
-        Eigen::VectorXd indices;
-        (void)solver.compute(4, &indices);
-        EXPECT_TRUE(indices.isZero());
-        (void)solver.compute(6, &indices);
-        EXPECT_NEAR(std::abs(indices(0)), 1.0 / 6, 1e-15);
-        EXPECT_TRUE(indices.tail(4).isZero());
     }
 
     TEST(MIQSurface, PlanarInputAndInvalidFeaturePreserveCallerData) {

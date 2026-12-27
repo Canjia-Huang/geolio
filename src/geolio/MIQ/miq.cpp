@@ -13,7 +13,7 @@
 //
 #include "miq.h"
 #include "cross_field_matching.h"
-#include "nrosy_field.h"
+#include <geolio/directional/nrosy_field.h>
 #include <geolio/common/log.h>
 #include <geogram/basic/geometry.h>
 #include <Eigen/Geometry>
@@ -43,7 +43,7 @@ namespace geolio::miq
         class Parameterization {
         public:
             Parameterization(
-                const Surface& surface,
+                const TriangleSurface& surface,
                 const CrossFieldMatching& field,
                 const MixedIntegerQuadrangulation& settings,
                 Eigen::MatrixXi& cut_faces);
@@ -77,7 +77,7 @@ namespace geolio::miq
             /// Check the signed UV area.
             bool flipped(int face, const Eigen::MatrixXd& uv) const;
 
-            const Surface& surface;
+            const TriangleSurface& surface;
             const CrossFieldMatching& field;
             const MixedIntegerQuadrangulation& settings;
             const Eigen::MatrixXi& cut_faces;
@@ -91,7 +91,7 @@ namespace geolio::miq
         };
 
         Parameterization::Parameterization(
-            const Surface& input,
+            const TriangleSurface& input,
             const CrossFieldMatching& matching,
             const MixedIntegerQuadrangulation& options,
             Eigen::MatrixXi& indices

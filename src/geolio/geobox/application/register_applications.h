@@ -19,6 +19,9 @@
 #include "mesh/motorcycle_complex_application.h"
 #include "points/centroidal_voronoi_tesselation_application.h"
 #include "points/restricted_voronoi_diagram_application.h"
+#ifdef GEOLIO_ENABLE_COMISO
+#include "directional/nrosy_field_application.h"
+#endif
 #include "directional/geogram_frame_field_application.h"
 #include "directional/curvature_frame_field_application.h"
 #include "directional/sh_frame_field_application.h"
@@ -60,6 +63,9 @@ namespace geolio::geobox
     inline void register_additional_Applications() {
         geolio_register_BaseApplication_creator(LocalFeatureSizeApplication,             "attributes");
         geolio_register_BaseApplication_creator(AttributeManagerApplication,             "attributes");
+#ifdef GEOLIO_ENABLE_COMISO
+        geolio_register_BaseApplication_creator(NRosyFieldApplication,                   "directional");
+#endif
         geolio_register_BaseApplication_creator(GeogramFrameFieldApplication,            "directional");
         geolio_register_BaseApplication_creator(CurvatureFrameFieldApplication,          "directional");
         geolio_register_BaseApplication_creator(SphericalHarmonicsFrameFieldApplication, "directional");

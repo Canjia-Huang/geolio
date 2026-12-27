@@ -25,7 +25,7 @@ endif()
 # that consumes it.
 option(GEOLIO_ENABLE_LBFGS_LITE "Build with the LBFGS-Lite header-only L-BFGS optimizer" OFF)
 
-option(GEOLIO_ENABLE_COMISO "Build with the CoMISo mixed-integer constrained solver (also builds MIQ)" ON)
+option(GEOLIO_ENABLE_COMISO "Build with the CoMISo mixed-integer constrained solver (builds N-RoSy and MIQ)" ON)
 
 # Location of the Geogram source tree. Defaults to the GEOGRAM_DIR environment
 # variable; overridable at configure time with -DGEOGRAM_DIR=...

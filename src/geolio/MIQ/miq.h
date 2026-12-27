@@ -180,7 +180,7 @@ namespace geolio
         Eigen::MatrixXd PD1_, PD2_;
 
     private:
-        const miq::Surface surface_;
+        const TriangleSurface surface_;
 
         /// Validate caller-supplied face and local edge indices before solver access.
         void validate_features() const;

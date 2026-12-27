@@ -37,13 +37,20 @@ namespace geolio
         return static_cast<int>(jump);
     }
 
-    NRosyField::NRosyField(const miq::Surface& input)
-        : surface(input), normals(input.normals), endpoints(input.endpoints), face_edges(input.face_edges),
-          edge_faces(input.edge_faces), adjacent(input.adjacent) {
+    NRosyField::NRosyField(const GEO::Mesh& mesh)
+        : owned_surface(std::make_unique<TriangleSurface>(mesh)), surface(*owned_surface) {
+        initialize();
+    }
+
+    NRosyField::NRosyField(const TriangleSurface& input) : surface(input) {
+        initialize();
+    }
+
+    void NRosyField::initialize() {
         // Flag border edges
-        boundary.resize(endpoints.rows());
-        for (int i = 0; i < endpoints.rows(); ++i) {
-            boundary[i] = (edge_faces(i, 0) == -1) || ((edge_faces(i, 1) == -1));
+        boundary.resize(surface.endpoints.rows());
+        for (int i = 0; i < surface.endpoints.rows(); ++i) {
+            boundary[i] = (surface.edge_faces(i, 0) == -1) || ((surface.edge_faces(i, 1) == -1));
         }
 
         // Generate reference frames
@@ -52,7 +59,7 @@ namespace geolio
             // First edge
             Eigen::Vector3d e1 = surface.point(surface.vertex(fid, 1)) - surface.point(surface.vertex(fid, 0));
             e1.normalize();
-            Eigen::Vector3d e2 = normals.row(fid);
+            Eigen::Vector3d e2 = surface.normals.row(fid);
             e2 = e2.cross(e1);
             e2.normalize();
 
@@ -62,8 +69,8 @@ namespace geolio
         }
 
         angles = Eigen::VectorXd::Zero(surface.face_count);
-        jumps = Eigen::VectorXi::Zero(endpoints.rows());
-        jump_fixed.resize(endpoints.rows());
+        jumps = Eigen::VectorXi::Zero(surface.endpoints.rows());
+        jump_fixed.resize(surface.endpoints.rows());
 
         compute_transport();
         reset_constraints();
@@ -86,8 +93,8 @@ namespace geolio
                 angle_variable(face) = count++;
             }
         }
-        jump_variable = Eigen::VectorXi::Constant(edge_faces.rows(), -1);
-        for (int edge = 0; edge < edge_faces.rows(); ++edge) {
+        jump_variable = Eigen::VectorXi::Constant(surface.edge_faces.rows(), -1);
+        for (int edge = 0; edge < surface.edge_faces.rows(); ++edge) {
             if (!jump_fixed[edge]) {
                 jump_variable(edge) = count++;
             }
@@ -95,13 +102,13 @@ namespace geolio
         const double step = 2 * std::numbers::pi / degree;
         b = Eigen::VectorXd::Zero(count);
         std::vector<Eigen::Triplet<double>> entries;
-        entries.reserve(9 * edge_faces.rows());
-        for (int edge = 0; edge < edge_faces.rows(); ++edge) {
+        entries.reserve(9 * surface.edge_faces.rows());
+        for (int edge = 0; edge < surface.edge_faces.rows(); ++edge) {
             if (boundary[edge]) {
                 continue;
             }
-            const int first = edge_faces(edge, 0);
-            const int second = edge_faces(edge, 1);
+            const int first = surface.edge_faces(edge, 0);
+            const int second = surface.edge_faces(edge, 1);
             const std::array<int, 3> variables = {
                 angle_variable(first), angle_variable(second), jump_variable(edge)
             };
@@ -158,7 +165,7 @@ namespace geolio
             }
         }
 
-        for (int i = 0; i < edge_faces.rows(); ++i) {
+        for (int i = 0; i < surface.edge_faces.rows(); ++i) {
             if (jump_variable[i] != -1) {
                 jumps[i] = checked_jump(x[jump_variable[i]]);
             }
@@ -218,7 +225,7 @@ namespace geolio
             }
         }
 
-        for (int i = 0; i < edge_faces.rows(); ++i) {
+        for (int i = 0; i < surface.edge_faces.rows(); ++i) {
             if (jump_variable[i] != -1) {
                 jumps[i] = checked_jump(x[jump_variable[i]]);
             }
@@ -231,7 +238,84 @@ namespace geolio
         }
     }
 
+    std::size_t NRosyField::frame_value_count() const {
+        if (degree <= 0) {
+            LOG::Fail(std::invalid_argument("N-RoSy degree must be positive"));
+        }
+        if (value_count() > std::numeric_limits<std::size_t>::max() / sizeof(double) / degree) {
+            LOG::Fail(std::overflow_error("N-RoSy frame buffer exceeds addressable memory"));
+        }
+        return value_count() * degree;
+    }
+
+    void NRosyField::compute_frames(double* frames) {
+        if (!frames) {
+            LOG::Fail(std::invalid_argument("N-RoSy requires a frame buffer"));
+        }
+        (void)frame_value_count();
+        solve(degree, nullptr, solver);
+        const double step = 2 * std::numbers::pi / degree;
+        for (int face = 0; face < surface.face_count; ++face) {
+            for (int axis = 0; axis < degree; ++axis) {
+                Eigen::Map<Eigen::Vector3d> output(frames);
+                output = direction(face, angles(face) + axis * step);
+                frames += 3;
+            }
+        }
+    }
+
+    void NRosyField::anchor_components(double angle) {
+        if (!std::isfinite(angle)) {
+            LOG::Fail(std::invalid_argument("N-RoSy anchor angle must be finite"));
+        }
+        std::vector<bool> visited(surface.face_count, false);
+        std::queue<int> pending;
+        for (int start = 0; start < surface.face_count; ++start) {
+            if (visited[start]) {
+                continue;
+            }
+            set_hard_constraint(start, direction(start, angle));
+            pending.push(start);
+            visited[start] = true;
+            while (!pending.empty()) {
+                const int face = pending.front();
+                pending.pop();
+                for (int local = 0; local < 3; ++local) {
+                    const int neighbor = surface.adjacent(face, local);
+                    if (neighbor >= 0 && !visited[neighbor]) {
+                        visited[neighbor] = true;
+                        pending.push(neighbor);
+                    }
+                }
+            }
+        }
+    }
+
+    void NRosyField::compute(double* directions, double* indices) {
+        if (!directions) {
+            LOG::Fail(std::invalid_argument("N-RoSy requires a facet direction buffer"));
+        }
+        Eigen::VectorXd turns;
+        solve(degree, indices ? &turns : nullptr, solver);
+        for (int face = 0; face < surface.face_count; ++face) {
+            Eigen::Map<Eigen::Vector3d> axis(directions + 3 * face);
+            axis = direction(face, angles(face));
+        }
+        if (indices) {
+            std::copy_n(turns.data(), surface.vertex_count, indices);
+        }
+    }
+
     Eigen::MatrixXd NRosyField::compute(int degree, Eigen::VectorXd* indices, Solver solver_type) {
+        Eigen::MatrixXd result(surface.face_count, 3);
+        solve(degree, indices, solver_type);
+        for (int face = 0; face < surface.face_count; ++face) {
+            result.row(face) = direction(face, angles(face));
+        }
+        return result;
+    }
+
+    void NRosyField::solve(int degree, Eigen::VectorXd* indices, Solver solver_type) {
         if (degree < 1) {
             LOG::Fail(std::invalid_argument("N-RoSy degree must be positive"));
         }
@@ -250,21 +334,17 @@ namespace geolio
                 }
                 angles(face) = hard_fixed[face] ? hard(face) : soft(face);
             }
-            for (int edge = 0; edge < edge_faces.rows(); ++edge) {
+            for (int edge = 0; edge < surface.edge_faces.rows(); ++edge) {
                 if (!boundary[edge]) {
                     jumps(edge) = checked_jump((degree * 0.5) / std::numbers::pi *
-                        (angles(edge_faces(edge, 1)) - angles(edge_faces(edge, 0)) - transport_angles(edge)));
+                        (angles(surface.edge_faces(edge, 1)) - angles(surface.edge_faces(edge, 0)) - transport_angles(edge)));
                 }
             }
         } else {
             solve_reduced(degree, solver_type);
         }
-        Eigen::MatrixXd result(surface.face_count, 3);
-        for (int face = 0; face < surface.face_count; ++face) {
-            result.row(face) = direction(face, angles(face));
-        }
-        if (!result.allFinite()) {
-            LOG::Fail(std::runtime_error("Non-finite N-RoSy field"));
+        if (!angles.allFinite()) {
+            LOG::Fail(std::runtime_error("Non-finite N-RoSy angles"));
         }
         if (indices) {
             auto result_indices = singularities(degree);
@@ -273,7 +353,6 @@ namespace geolio
             }
             indices->swap(result_indices);
         }
-        return result;
     }
 
     void NRosyField::solve_reduced(int degree, Solver solver_type) {
@@ -314,24 +393,24 @@ namespace geolio
     }
 
     void NRosyField::compute_transport() {
-        transport_angles.setZero(endpoints.rows());
+        transport_angles.setZero(surface.endpoints.rows());
 
         // Dynamic Eigen products retain the original unfolding reduction order.
-        for (int eid = 0; eid < edge_faces.rows(); ++eid) {
+        for (int eid = 0; eid < surface.edge_faces.rows(); ++eid) {
             if (!boundary[eid]) {
-                int fid0 = edge_faces(eid, 0);
-                int fid1 = edge_faces(eid, 1);
+                int fid0 = surface.edge_faces(eid, 0);
+                int fid1 = surface.edge_faces(eid, 1);
 
-                Eigen::Vector3d N0 = normals.row(fid0);
+                Eigen::Vector3d N0 = surface.normals.row(fid0);
 
                 // find common edge on triangle 0 and 1
                 int fid0_vc = -1;
                 int fid1_vc = -1;
                 for (int i = 0; i < 3; ++i) {
-                    if (endpoints(eid, 0) == surface.vertex(fid0, i)) {
+                    if (surface.endpoints(eid, 0) == surface.vertex(fid0, i)) {
                         fid0_vc = i;
                     }
-                    if (endpoints(eid, 1) == surface.vertex(fid1, i)) {
+                    if (surface.endpoints(eid, 1) == surface.vertex(fid1, i)) {
                         fid1_vc = i;
                     }
                 }
@@ -407,8 +486,8 @@ namespace geolio
 
             visited[c] = true;
             for (int i = 0; i < 3; ++i) {
-                int eid = face_edges(c, i);
-                int fid = adjacent(c, i);
+                int eid = surface.face_edges(c, i);
+                int fid = surface.adjacent(c, i);
 
                 // skip borders
                 if (fid != -1) {
@@ -435,12 +514,12 @@ namespace geolio
         for (int i = 0; i < surface.face_count; ++i) {
             if (hard_fixed[i]) {
                 for (int j = 0; j < 3; ++j) {
-                    int fid = adjacent(i, j);
+                    int fid = surface.adjacent(i, j);
                     if ((fid != -1) && (hard_fixed[fid])) {
                         // i and fid are adjacent and fixed
-                        int eid = face_edges(i, j);
-                        int fid0 = edge_faces(eid, 0);
-                        int fid1 = edge_faces(eid, 1);
+                        int eid = surface.face_edges(i, j);
+                        int fid0 = surface.edge_faces(eid, 0);
+                        int fid1 = surface.edge_faces(eid, 1);
 
                         jump_fixed[eid] = true;
                         jumps[eid] = checked_jump(
@@ -493,10 +572,10 @@ namespace geolio
         Eigen::VectorXd indices = Eigen::VectorXd::Zero(surface.vertex_count);
 
         // Accumulate signed transport in sorted edge order.
-        for (int i = 0; i < endpoints.rows(); ++i) {
+        for (int i = 0; i < surface.endpoints.rows(); ++i) {
             if (!boundary[i]) {
-                indices(endpoints(i, 0)) -= transport_angles(i);
-                indices(endpoints(i, 1)) += transport_angles(i);
+                indices(surface.endpoints(i, 0)) -= transport_angles(i);
+                indices(surface.endpoints(i, 1)) += transport_angles(i);
             }
         }
 
@@ -510,18 +589,18 @@ namespace geolio
             indices(i) = std::round(indices(i));
         }
 
-        for (int i = 0; i < endpoints.rows(); ++i) {
+        for (int i = 0; i < surface.endpoints.rows(); ++i) {
             if (!boundary[i]) {
-                indices(endpoints(i, 0)) -= double(jumps(i)) / double(degree);
-                indices(endpoints(i, 1)) += double(jumps(i)) / double(degree);
+                indices(surface.endpoints(i, 0)) -= double(jumps(i)) / double(degree);
+                indices(surface.endpoints(i, 1)) += double(jumps(i)) / double(degree);
             }
         }
 
         // Boundary vertices carry no interior index.
-        for (int i = 0; i < endpoints.rows(); ++i) {
+        for (int i = 0; i < surface.endpoints.rows(); ++i) {
             if (boundary[i]) {
-                indices(endpoints(i, 0)) = 0;
-                indices(endpoints(i, 1)) = 0;
+                indices(surface.endpoints(i, 0)) = 0;
+                indices(surface.endpoints(i, 1)) = 0;
             }
         }
 

@@ -7,9 +7,10 @@
 // obtain one at http://mozilla.org/MPL/2.0/.
 #pragma once
 
-#include "miq_surface.h"
+#include <geolio/mesh/triangle_surface.h>
 #include <Eigen/Sparse>
 #include <vector>
+#include <memory>
 
 namespace geolio
 {
@@ -19,7 +20,9 @@ namespace geolio
      * ACM Transactions on Graphics 28(3), 2009, Article 77.
      * https://doi.org/10.1145/1531326.1531383
      * Uses the edge energy and spanning forest reduction of the field stage.
-     * The borrowed surface must remain alive and unchanged. Constrain at least
+     * Adapted from libigl copyleft/comiso/nrosy (pre-75d60e40 version imported
+     * in Geolio 9a26988). Fixed jumps use the selected degree instead of four.
+     * The mesh must remain alive and unchanged. Constrain at least
      * one face per connected component. Repeated constraints use the last value.
      */
     class NRosyField {
@@ -34,9 +37,45 @@ namespace geolio
             iterative
         };
 
-        /// Build tangent bases and edge transport angles without solving.
-        explicit NRosyField(const miq::Surface& surface);
-        NRosyField(miq::Surface&&) = delete;
+        /// Borrow a nonempty oriented double-precision 2D or 3D triangle mesh.
+        /// Adjacency is optional. Empty or invalid input throws std::invalid_argument.
+        explicit NRosyField(const GEO::Mesh& mesh);
+
+        /// Reuse a validated cache. It must outlive the solver.
+        explicit NRosyField(const TriangleSurface& surface);
+        NRosyField(TriangleSurface&&) = delete;
+
+        /// Positive rotational symmetry order. Four gives a cross field.
+        int degree = 4;
+        /// CoMISo multiple rounding by default.
+        Solver solver = Solver::multiple_rounding;
+
+        /// Number of doubles in the per-facet representative buffer.
+        [[nodiscard]] std::size_t value_count() const {
+            return std::size_t{3} * surface.face_count;
+        }
+
+        /**
+         * @brief Solve once using degree and solver. Neither buffer is retained.
+         * @param[out] directions Required value_count() doubles, unit XYZ per facet.
+         * @param[out] indices Optional separate buffer of mesh.vertices.nb() doubles,
+         * signed turns in vertex order, zero on the boundary.
+         * @throws std::invalid_argument For null output or invalid settings or constraints.
+         * @throws std::runtime_error For numerical failures. Outputs remain unchanged.
+         */
+        void compute(double* directions, double* indices = nullptr);
+
+        /// Required doubles for compute_frames(). Reject nonpositive degree or size overflow.
+        [[nodiscard]] std::size_t frame_value_count() const;
+
+        /// Write all degree unit XYZ directions per facet into frame_value_count()
+        /// caller-owned doubles. Start at the representative and rotate positively
+        /// about the oriented normal in steps of 2 pi / degree. Same errors as compute().
+        void compute_frames(double* frames);
+
+        /// Set one hard direction on the first face of every connected component,
+        /// along its first edge rotated about the face normal by angle radians.
+        void anchor_components(double angle = 0.0);
 
         /// Constrain a face to the tangent projection of a finite XYZ direction.
         void set_hard_constraint(int face, const Eigen::Vector3d& direction);
@@ -51,15 +90,26 @@ namespace geolio
         /// Clear both kinds of constraints.
         void reset_constraints();
 
+        /// Matrix interface for callers such as MIQ. Use the configured settings.
+        [[nodiscard]] Eigen::MatrixXd compute() {
+            return compute(degree, nullptr, solver);
+        }
+
         /// Return one unit XYZ representative per face. Optional signed vertex
         /// indices are in turns and zero on the boundary. Invalid input throws
         /// std::invalid_argument and numerical failures throw std::runtime_error.
         [[nodiscard]] Eigen::MatrixXd compute(
-            int degree = 4,
+            int degree,
             Eigen::VectorXd* indices = nullptr,
             Solver solver = Solver::multiple_rounding);
 
     private:
+        /// Initialize common reference frames for either ownership mode.
+        void initialize();
+
+        /// Solve into per-facet angles and optionally compute vertex indices.
+        void solve(int degree, Eigen::VectorXd* indices, Solver solver_type);
+
         /// Fix jumps on a spanning forest rooted at constrained faces.
         void reduce_space(int degree);
 
@@ -103,12 +153,8 @@ namespace geolio
         Eigen::VectorXi jumps;
         std::vector<bool> jump_fixed;
 
-        const miq::Surface& surface;
-        const Eigen::MatrixXd& normals;
-        const Eigen::MatrixXi& endpoints;
-        const Eigen::MatrixXi& face_edges;
-        const Eigen::MatrixXi& edge_faces;
-        const Eigen::MatrixXi& adjacent;
+        std::unique_ptr<TriangleSurface> owned_surface;
+        const TriangleSurface& surface;
         std::vector<bool> boundary;
         Eigen::VectorXd transport_angles;
 

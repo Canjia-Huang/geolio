@@ -1,6 +1,6 @@
 #pragma once
 
-#include "miq_surface.h"
+#include <geolio/mesh/triangle_surface.h>
 
 namespace geolio
 {
@@ -20,7 +20,7 @@ namespace geolio
         /// Match two nonzero finite XYZ directions per face. Throws std::invalid_argument
         /// for invalid arrays. The returned result owns all its data.
         [[nodiscard]] static CrossFieldMatching compute(
-            const miq::Surface& surface,
+            const TriangleSurface& surface,
             const Eigen::MatrixXd& first,
             const Eigen::MatrixXd& second);
     };

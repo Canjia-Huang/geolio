@@ -38,7 +38,7 @@ namespace geolio
 
         /// Traverse the dual graph in face and local edge order for deterministic combing and cuts.
         template<typename Visit>
-        void traverse(const miq::Surface& surface, Visit visit) {
+        void traverse(const TriangleSurface& surface, Visit visit) {
             std::vector<bool> seen(surface.adjacent.rows(), false);
             std::queue<int> pending;
             for (int seed = 0; seed < surface.adjacent.rows(); ++seed) {
@@ -63,7 +63,7 @@ namespace geolio
 
         /// Cut the complement of a dual spanning forest, then prune nonrotating leaves.
         Eigen::MatrixX3i cut_graph(
-            const miq::Surface& surface,
+            const TriangleSurface& surface,
             const Eigen::MatrixX3i& mismatch,
             const Eigen::Index vertex_count
             ) {
@@ -122,7 +122,7 @@ namespace geolio
     }
 
     CrossFieldMatching CrossFieldMatching::compute(
-        const miq::Surface& surface,
+        const TriangleSurface& surface,
         const Eigen::MatrixXd& first,
         const Eigen::MatrixXd& second
         ) {
