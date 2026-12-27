@@ -26,7 +26,7 @@ namespace geolio::geobox
                  "David Bommes, Henrik Zimmer and Leif Kobbelt. ACM TOG 28(3), Article 77, 2009.",
                  "DOI 10.1145/1531326.1531383", "https://doi.org/10.1145/1531326.1531383"}
             };
-            reference_note_ = "The libigl/CoMISo implementation requires a cross field on the selected "
+            reference_note_ = "This CoMISo-based parameterization requires a cross field on the selected "
                               "mesh's triangles. A single direction per facet defines its orthogonal partner.";
         }
 

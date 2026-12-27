@@ -94,66 +94,9 @@ jobs:
       - name: Install Dependency BLAS
         run: sudo apt-get install -y libblas-dev liblapack-dev
 
-      # == Install Dependency libigl ==================================================================================
-
-      # libigl is header-only: igl::core is an INTERFACE target, so this step only
-      # configures and copies headers, nothing is compiled. The MIQ module (enabled by GEOLIO_ENABLE_COMISO) consumes
-      # it through find_package(libigl).
-      #
-      # The installed package is cached because libigl is pinned to the tag v2.5.0: the
-      # result cannot change between runs, so the clone and the install are skipped
-      # whenever the prefix is already there. The install is checked rather than trusted
-      # - a job that was killed mid-install still saves its cache - so a hit only counts
-      # when libigl-config.cmake is present.
-      - name: Restore Dependency libigl Cache
-        uses: actions/cache@v6
-        with:
-          path: libigl-install
-          key: libigl-v2.5.0-${{ runner.os }}-v1
-
-      - name: Install Dependency libigl
-        run: |
-          if [ ! -f libigl-install/lib/cmake/igl/libigl-config.cmake ]; then
-            git clone --depth 1 --branch v2.5.0 https://github.com/libigl/libigl.git
-            # Every LIBIGL_* module option defaults to ON for a top-level libigl build, so
-            # they are switched off explicitly: only igl::core is needed here, and the rest
-            # would drag in CGAL, CoMISo, embree, imgui, glfw, tetgen and friends.
-            cmake -S libigl -B libigl-build \
-              -DCMAKE_BUILD_TYPE=Release \
-              -DCMAKE_INSTALL_PREFIX="$PWD/libigl-install" \
-              -DCMAKE_INSTALL_LIBDIR=lib \
-              -DLIBIGL_INSTALL=ON \
-              -DLIBIGL_USE_STATIC_LIBRARY=OFF \
-              -DLIBIGL_BUILD_TESTS=OFF \
-              -DLIBIGL_BUILD_TUTORIALS=OFF \
-              -DLIBIGL_COPYLEFT_CGAL=OFF \
-              -DLIBIGL_COPYLEFT_COMISO=OFF \
-              -DLIBIGL_COPYLEFT_TETGEN=OFF \
-              -DLIBIGL_OPENGL=OFF \
-              -DLIBIGL_IMGUI=OFF \
-              -DLIBIGL_GLFW=OFF \
-              -DLIBIGL_EMBREE=OFF \
-              -DLIBIGL_SPECTRA=OFF \
-              -DLIBIGL_XML=OFF \
-              -DLIBIGL_STB=OFF \
-              -DLIBIGL_PREDICATES=OFF \
-              -DLIBIGL_CYCODEBASE=OFF \
-              -DLIBIGL_RESTRICTED_TRIANGLE=OFF \
-              -DLIBIGL_RESTRICTED_MATLAB=OFF \
-              -DLIBIGL_RESTRICTED_MOSEK=OFF
-            cmake --install libigl-build --config Release
-          fi
-          # find_package(libigl) reads libigl-config.cmake, which libigl installs to
-          # <prefix>/lib/cmake/igl. The package is named `libigl` but that directory is
-          # named `igl`, so CMAKE_PREFIX_PATH=<prefix> would NOT find it; the exact
-          # <package>_DIR is used instead, and find_package also reads it from the
-          # environment.
-          echo "libigl_DIR=$PWD/libigl-install/lib/cmake/igl" >> "$GITHUB_ENV"
-
       # == Configure and make =========================================================================================
 
-      # The optional features default to OFF (see CMakeLists.txt); CI switches all
-      # three on explicitly so each one is compiled and covered by the test suite.
+      # Exercise both CoMISo and LBFGS-Lite.
       - name: Configure CMake
         run: cmake -B build -DCMAKE_BUILD_TYPE=${{ matrix.build_type }} -DGEOLIO_ENABLE_LBFGS_LITE=ON -DGEOLIO_ENABLE_COMISO=ON
 

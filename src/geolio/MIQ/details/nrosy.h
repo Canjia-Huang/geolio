@@ -5,17 +5,15 @@
 // This Source Code Form is subject to the terms of the Mozilla Public License
 // v. 2.0. If a copy of the MPL was not distributed with this file, You can
 // obtain one at http://mozilla.org/MPL/2.0/.
-#ifndef IGL_COMISO_NROSY_H
-#define IGL_COMISO_NROSY_H
+#ifndef GEOLIO_DETAILS_NROSY_H
+#define GEOLIO_DETAILS_NROSY_H
 
 #include <iostream>
 #include <Eigen/Core>
 #include <Eigen/Sparse>
 #include <vector>
-#include <igl/igl_inline.h>
-using namespace Eigen;
-
-;
+namespace geolio::miq
+{
 enum  class NRosySolver
 {
     NPolyVectorField,
@@ -29,27 +27,19 @@ enum  class NRosySolver
     multiple_rounding, //solve_multiple_rounding(_A, _x, _rhs, _to_round);
     iterative                 //solve_iterative(_A, _x, _rhs, _to_round, _fixed_order);
 };
-namespace igl
-{
-  namespace copyleft
-  {
-  namespace comiso
-  {
+
 
 
       class NRosyField
       {
       public:
           // Init
-          bool __Inited_TopologicalRelations;
           bool IsInited;
-          NRosyField();
-          //IGL_INLINE NRosyField(const MatrixXd& _V, const MatrixXi& _F);
-          NRosyField(const MatrixXd& _V, const MatrixXi& _F,
-              const MatrixXd &_N,
-              const MatrixXi &_EV, const MatrixXi &_FE, const MatrixXi &_EF,
-              const MatrixXi &_TT, const MatrixXi &_TTi,
-              const VectorXd& _k);
+          NRosyField(const Eigen::MatrixXd& _V, const Eigen::MatrixXi& _F,
+              const Eigen::MatrixXd &_N,
+              const Eigen::MatrixXi &_EV, const Eigen::MatrixXi &_FE, const Eigen::MatrixXi &_EF,
+              const Eigen::MatrixXi &_TT, const Eigen::MatrixXi &_TTi,
+              const Eigen::VectorXd& _k);
           void Init();
 
           // Generate the N-rosy field
@@ -140,46 +130,35 @@ namespace igl
           //------
           //------
           // Mesh
-          const MatrixXd& V;
-          const MatrixXi& F;
+          const Eigen::MatrixXd& V;
+          const Eigen::MatrixXi& F;
 
           // Normals per face
-          const MatrixXd& N;
+          const Eigen::MatrixXd& N;
 
           // Edge Topology
-          const MatrixXi& EV;
-          const MatrixXi& FE;
-          const MatrixXi& EF;
+          const Eigen::MatrixXi& EV;
+          const Eigen::MatrixXi& FE;
+          const Eigen::MatrixXi& EF;
           std::vector<bool> isBorderEdge;
 
           // Angle between two reference frames (Per Edge information)
-          const VectorXd& k;
+          const Eigen::VectorXd& k;
 
           // Face Topology
-          const MatrixXi& TT;
-          const MatrixXi& TTi;
-
-          MatrixXd __N;
-          MatrixXi __EV;
-          MatrixXi __FE;
-          MatrixXi __EF;
-          MatrixXi __TT;
-          MatrixXi __TTi;
-          VectorXd __k;
-          //------
-          //------
-          //------
+          const Eigen::MatrixXi& TT;
+          const Eigen::MatrixXi& TTi;
 
           // Singularity index
           Eigen::VectorXd singularityIndex;
 
-          int SizeOF();
+
           // Compute angle differences between reference frames
-          static void computek(const MatrixXd& V, const MatrixXi& F,
-              const MatrixXd& N,
-              const MatrixXi& EV, const MatrixXi& FE, const MatrixXi& EF,
+          static void computek(const Eigen::MatrixXd& V, const Eigen::MatrixXi& F,
+              const Eigen::MatrixXd& N,
+              const Eigen::MatrixXi& EV, const Eigen::MatrixXi& FE, const Eigen::MatrixXi& EF,
               const std::vector<bool>& isBorderEdge,
-              VectorXd& k);
+              Eigen::VectorXd& k);
       private:
 
           // Reference frame per triangle
@@ -190,15 +169,6 @@ namespace igl
           Eigen::VectorXd b;
           Eigen::VectorXi tag_t;
           Eigen::VectorXi tag_p;
-
-          void __Init_TopologicalRelation(const MatrixXd& V, const MatrixXi& F);
-          const MatrixXd& __InitN(const MatrixXd& V, const MatrixXi& F);
-          const MatrixXi& __InitEV(const MatrixXd& V, const MatrixXi& F);
-          const MatrixXi& __InitEF(const MatrixXd& V, const MatrixXi& F);
-          const MatrixXi& __InitFE(const MatrixXd& V, const MatrixXi& F);
-          const MatrixXi& __InitTT(const MatrixXd& V, const MatrixXi& F);
-          const MatrixXi& __InitTTi(const MatrixXd& V, const MatrixXi& F);
-          const VectorXd& __Initk(const MatrixXd& V, const MatrixXi& F);
 
       };
 
@@ -242,12 +212,6 @@ namespace igl
      Eigen::VectorXd& S
       );
 
-  }
 }
-}
-
-// #ifndef IGL_STATIC_LIBRARY
-// #  include "nrosy.cpp"
-// #endif
 
 #endif

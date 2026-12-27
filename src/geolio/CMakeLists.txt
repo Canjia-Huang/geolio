@@ -46,7 +46,7 @@ add_subdirectory(geobox) # Must follow io, directional, LpCVT, motorcycle, local
 
 # Link every enabled module into the shared library.  PUBLIC keeps the modules'
 # usage requirements (include directories, feature macros, public third-party
-# targets such as libigl) visible to consumers of Geolio::geolio, as before.
+# targets) visible to consumers of Geolio::geolio, as before.
 get_property(geolio_module_targets GLOBAL PROPERTY GEOLIO_MODULE_TARGETS)
 target_link_libraries(${CURRENT_LIB_NAME}
         PUBLIC

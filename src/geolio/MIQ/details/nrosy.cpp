@@ -8,12 +8,9 @@
 
 #include "nrosy.h"
 
-#include <igl/triangle_triangle_adjacency.h>
-#include <igl/edge_topology.h>
-#include <igl/per_face_normals.h>
-
+#include "surface.h"
 #include <iostream>
-#include <fstream>
+#include <numbers>
 
 #include <Eigen/Geometry>
 #include <Eigen/Sparse>
@@ -25,55 +22,14 @@
 #include <CoMISo/Solver/GMM_Tools.hh>
 using namespace Eigen;
 
-namespace
-{
-    // Backing store for the references held by a default-constructed NRosyField.
-    // The class keeps its mesh inputs as const references (the caller's matrices must
-    // outlive the object -- that is libigl's design), so its default constructor has
-    // nothing real to bind them to. It used to bind temporaries -- V(MatrixXd()) and
-    // friends -- which are destroyed as soon as the constructor returns, leaving all
-    // nine references dangling. That was undefined behaviour, and since C++20 it is a
-    // hard error (-Wdangling-field).
-    // These objects have static storage duration, so the references stay valid for the
-    // whole program and a default-constructed field simply stays inert (IsInited is
-    // false) until someone calls Init().
-    // Note that references cannot be rebound: a default-constructed NRosyField can
-    // never be pointed at real data afterwards. Use the full constructor for that.
-    const Eigen::MatrixXd emptyMatrixD;
-    const Eigen::MatrixXi emptyMatrixI;
-    const Eigen::VectorXd emptyVectorD;
-}
-
-igl::copyleft::comiso::NRosyField::NRosyField()
-    // Members are initialised in declaration order (see nrosy.h): the
-    // __Inited_TopologicalRelations flag, then softAlpha, then the mesh references,
-    // with k preceding TT/TTi. The previous order put TT/TTi before k, which trips
-    // -Wreorder-ctor. The two scalar members are set here because the default
-    // constructor would otherwise leave them indeterminate while solve() ->
-    // prepareSystemMatrix() reads softAlpha, and __Init_TopologicalRelation() reads
-    // the __Inited_TopologicalRelations flag.
-    : __Inited_TopologicalRelations(false),
-      softAlpha(0.5),
-      V(emptyMatrixD), F(emptyMatrixI), N(emptyMatrixD),
-      EV(emptyMatrixI), FE(emptyMatrixI), EF(emptyMatrixI),
-      k(emptyVectorD), TT(emptyMatrixI), TTi(emptyMatrixI)
-{
-    IsInited = false;
-}
-
-//igl::copyleft::comiso::NRosyField::NRosyField(const Eigen::MatrixXd& _V, const Eigen::MatrixXi& _F)
-//    : NRosyField(_V, _F, __InitN(_V, _F), __InitEV(_V, _F), __InitFE(_V, _F), __InitEF(_V, _F), __InitTT(_V, _F), __InitTTi(_V, _F), __Initk(_V, _F))
-//{
-//}
-
-igl::copyleft::comiso::NRosyField::NRosyField(
+geolio::miq::NRosyField::NRosyField(
     const MatrixXd& _V, const MatrixXi& _F,
     const MatrixXd& _N,
     const MatrixXi& _EV, const MatrixXi& _FE, const MatrixXi& _EF,
     const MatrixXi& _TT, const MatrixXi& _TTi,
     const VectorXd& _k
 ) :
-    __Inited_TopologicalRelations(false), V(_V), F(_F), N(_N), EV(_EV), FE(_FE), EF(_EF), k(_k), TT(_TT), TTi(_TTi)
+    softAlpha(0.5), V(_V), F(_F), N(_N), EV(_EV), FE(_FE), EF(_EF), k(_k), TT(_TT), TTi(_TTi)
 {
     if (V.rows() == 0)
     {
@@ -86,65 +42,7 @@ igl::copyleft::comiso::NRosyField::NRosyField(
     Init();
 }
 
-void igl::copyleft::comiso::NRosyField::__Init_TopologicalRelation(const MatrixXd& V, const MatrixXi& F)
-{
-    if (!__Inited_TopologicalRelations)
-    {
-        __Inited_TopologicalRelations = true;
-        using namespace std;
-        using namespace Eigen;
-        // Generate topological relations
-        cout << "Generating topological relations ...";
-        igl::triangle_triangle_adjacency(F, __TT, __TTi);
-        igl::edge_topology(V, F, __EV, __FE, __EF);
-        igl::per_face_normals(V, F, __N);
-
-        // Flag border edges
-        isBorderEdge.resize(__EV.rows());
-        for (unsigned i = 0; i < __EV.rows(); ++i)
-            isBorderEdge[i] = (__EF(i, 0) == -1) || ((__EF(i, 1) == -1));
-        computek(V, F, __N, __EV, __FE, __EF, isBorderEdge, __k);
-        cout << "done." << endl;
-    }
-}
-const MatrixXd& igl::copyleft::comiso::NRosyField::__InitN(const MatrixXd& V, const MatrixXi& F)
-{
-    __Init_TopologicalRelation(V, F);
-    return __N;
-}
-const MatrixXi& igl::copyleft::comiso::NRosyField::__InitEV(const MatrixXd& V, const MatrixXi& F)
-{
-    __Init_TopologicalRelation(V, F);
-    return __EV;
-}
-const MatrixXi& igl::copyleft::comiso::NRosyField::__InitFE(const MatrixXd& V, const MatrixXi& F)
-{
-    __Init_TopologicalRelation(V, F);
-    return __FE;
-}
-const MatrixXi& igl::copyleft::comiso::NRosyField::__InitEF(const MatrixXd& V, const MatrixXi& F)
-{
-    __Init_TopologicalRelation(V, F);
-    return __EF;
-}
-const MatrixXi& igl::copyleft::comiso::NRosyField::__InitTT(const MatrixXd& V, const MatrixXi& F)
-{
-    __Init_TopologicalRelation(V, F);
-    return __TT;
-}
-const MatrixXi& igl::copyleft::comiso::NRosyField::__InitTTi(const MatrixXd& V, const MatrixXi& F)
-{
-    __Init_TopologicalRelation(V, F);
-    return __TTi;
-}
-const VectorXd& igl::copyleft::comiso::NRosyField::__Initk(const MatrixXd& V, const MatrixXi& F)
-{
-    __Inited_TopologicalRelations = false;
-    __Init_TopologicalRelation(V, F);
-    return __k;
-}
-
-void igl::copyleft::comiso::NRosyField::Init()
+void geolio::miq::NRosyField::Init()
 {
     IsInited = true;
 
@@ -186,14 +84,14 @@ void igl::copyleft::comiso::NRosyField::Init()
 
 
 
-void igl::copyleft::comiso::NRosyField::setSoftAlpha(double alpha)
+void geolio::miq::NRosyField::setSoftAlpha(double alpha)
 {
     assert(alpha >= 0 && alpha <= 1);
     softAlpha = alpha;
 }
 
 
-void igl::copyleft::comiso::NRosyField::prepareSystemMatrix(const int N)
+void geolio::miq::NRosyField::prepareSystemMatrix(const int N)
 {
     using namespace std;
     using namespace Eigen;
@@ -272,7 +170,7 @@ void igl::copyleft::comiso::NRosyField::prepareSystemMatrix(const int N)
             row = tag_t[i];
             if (isFixed_i) b(row) += -2 * hard[i]; else T.push_back(Triplet<double>(row, tag_t[i], 2));
             if (isFixed_j) b(row) += 2 * hard[j]; else T.push_back(Triplet<double>(row, tag_t[j], -2));
-            if (isFixed_p) b(row) += -((4 * M_PI) / Nd) * p[eid]; else T.push_back(Triplet<double>(row, tag_p[eid], ((4 * M_PI) / Nd)));
+            if (isFixed_p) b(row) += -((4 * std::numbers::pi) / Nd) * p[eid]; else T.push_back(Triplet<double>(row, tag_p[eid], ((4 * std::numbers::pi) / Nd)));
             b(row) += -2 * k[eid];
             assert(hard[i] == hard[i]);
             assert(hard[j] == hard[j]);
@@ -286,7 +184,7 @@ void igl::copyleft::comiso::NRosyField::prepareSystemMatrix(const int N)
             row = tag_t[j];
             if (isFixed_i) b(row) += 2 * hard[i]; else T.push_back(Triplet<double>(row, tag_t[i], -2));
             if (isFixed_j) b(row) += -2 * hard[j]; else T.push_back(Triplet<double>(row, tag_t[j], 2));
-            if (isFixed_p) b(row) += ((4 * M_PI) / Nd) * p[eid]; else T.push_back(Triplet<double>(row, tag_p[eid], -((4 * M_PI) / Nd)));
+            if (isFixed_p) b(row) += ((4 * std::numbers::pi) / Nd) * p[eid]; else T.push_back(Triplet<double>(row, tag_p[eid], -((4 * std::numbers::pi) / Nd)));
             b(row) += 2 * k[eid];
             assert(k[eid] == k[eid]);
             assert(b(row) == b(row));
@@ -295,10 +193,10 @@ void igl::copyleft::comiso::NRosyField::prepareSystemMatrix(const int N)
         if (!isFixed_p)
         {
             row = tag_p[eid];
-            if (isFixed_i) b(row) += -(4 * M_PI) / Nd              * hard[i]; else T.push_back(Triplet<double>(row, tag_t[i], (4 * M_PI) / Nd));
-            if (isFixed_j) b(row) += (4 * M_PI) / Nd              * hard[j]; else T.push_back(Triplet<double>(row, tag_t[j], -(4 * M_PI) / Nd));
-            if (isFixed_p) b(row) += -(2 * pow(((2 * M_PI) / Nd), 2)) * p[eid];  else T.push_back(Triplet<double>(row, tag_p[eid], (2 * pow(((2 * M_PI) / Nd), 2))));
-            b(row) += -(4 * M_PI) / Nd * k[eid];
+            if (isFixed_i) b(row) += -(4 * std::numbers::pi) / Nd              * hard[i]; else T.push_back(Triplet<double>(row, tag_t[i], (4 * std::numbers::pi) / Nd));
+            if (isFixed_j) b(row) += (4 * std::numbers::pi) / Nd              * hard[j]; else T.push_back(Triplet<double>(row, tag_t[j], -(4 * std::numbers::pi) / Nd));
+            if (isFixed_p) b(row) += -(2 * pow(((2 * std::numbers::pi) / Nd), 2)) * p[eid];  else T.push_back(Triplet<double>(row, tag_p[eid], (2 * pow(((2 * std::numbers::pi) / Nd), 2))));
+            b(row) += -(4 * std::numbers::pi) / Nd * k[eid];
             assert(k[eid] == k[eid]);
             assert(b(row) == b(row));
         }
@@ -374,7 +272,7 @@ void igl::copyleft::comiso::NRosyField::prepareSystemMatrix(const int N)
     //  s2.close();
 }
 
-void igl::copyleft::comiso::NRosyField::solveNoRoundings()
+void geolio::miq::NRosyField::solveNoRoundings()
 {
     using namespace std;
     using namespace Eigen;
@@ -396,7 +294,7 @@ void igl::copyleft::comiso::NRosyField::solveNoRoundings()
             p[i] = roundl(x[tag_p[i]]);
 }
 
-void igl::copyleft::comiso::NRosyField::solveRoundings(const NRosySolver solverType)
+void geolio::miq::NRosyField::solveRoundings(const NRosySolver solverType)
 {
     using namespace std;
     using namespace Eigen;
@@ -455,13 +353,13 @@ void igl::copyleft::comiso::NRosyField::solveRoundings(const NRosySolver solverT
 }
 
 
-void igl::copyleft::comiso::NRosyField::roundAndFix()
+void geolio::miq::NRosyField::roundAndFix()
 {
     for (unsigned i = 0; i < p.rows(); ++i)
         pFixed[i] = true;
 }
 
-void igl::copyleft::comiso::NRosyField::roundAndFixToZero()
+void geolio::miq::NRosyField::roundAndFixToZero()
 {
     for (unsigned i = 0; i < p.rows(); ++i)
     {
@@ -470,7 +368,7 @@ void igl::copyleft::comiso::NRosyField::roundAndFixToZero()
     }
 }
 
-void igl::copyleft::comiso::NRosyField::solve(const int N, const NRosySolver solverType)
+void geolio::miq::NRosyField::solve(const int N, const NRosySolver solverType)
 {
     std::cout << "solver for NRosyField is:   " << (int)solverType << std::endl;
 
@@ -507,19 +405,19 @@ void igl::copyleft::comiso::NRosyField::solve(const int N, const NRosySolver sol
     findSingularities(N);
 }
 
-void igl::copyleft::comiso::NRosyField::setConstraintHard(const int fid, const Vector3d& v)
+void geolio::miq::NRosyField::setConstraintHard(const int fid, const Vector3d& v)
 {
     isHard[fid] = true;
     hard(fid) = convert3DtoLocal(fid, v);
 }
 
-void igl::copyleft::comiso::NRosyField::setConstraintSoft(const int fid, const double w, const Vector3d& v)
+void geolio::miq::NRosyField::setConstraintSoft(const int fid, const double w, const Vector3d& v)
 {
     wSoft(fid) = w;
     soft(fid) = convert3DtoLocal(fid, v);
 }
 
-void igl::copyleft::comiso::NRosyField::resetConstraints()
+void geolio::miq::NRosyField::resetConstraints()
 {
     using namespace std;
     using namespace Eigen;
@@ -533,7 +431,7 @@ void igl::copyleft::comiso::NRosyField::resetConstraints()
     wSoft = VectorXd::Zero(F.rows());
 }
 
-MatrixX3d igl::copyleft::comiso::NRosyField::getFieldPerFace()
+MatrixX3d geolio::miq::NRosyField::getFieldPerFace()
 {
     using namespace std;
     using namespace Eigen;
@@ -544,7 +442,7 @@ MatrixX3d igl::copyleft::comiso::NRosyField::getFieldPerFace()
     return result;
 }
 
-MatrixXd igl::copyleft::comiso::NRosyField::getFFieldPerFace()
+MatrixXd geolio::miq::NRosyField::getFFieldPerFace()
 {
     using namespace std;
     using namespace Eigen;
@@ -565,7 +463,7 @@ MatrixXd igl::copyleft::comiso::NRosyField::getFFieldPerFace()
 }
 
 
-void igl::copyleft::comiso::NRosyField::computek(const MatrixXd& V, const MatrixXi& F,
+void geolio::miq::NRosyField::computek(const MatrixXd& V, const MatrixXi& F,
     const MatrixXd& N,
     const MatrixXi& EV, const MatrixXi& FE, const MatrixXi& EF,
     const std::vector<bool>& isBorderEdge,
@@ -680,7 +578,7 @@ void igl::copyleft::comiso::NRosyField::computek(const MatrixXd& V, const Matrix
     cout << "done in " << sw2.stop() / 1000.0 << " seconds" << endl;
 }
 
-void igl::copyleft::comiso::NRosyField::reduceSpace()
+void geolio::miq::NRosyField::reduceSpace()
 {
     using namespace std;
     using namespace Eigen;
@@ -765,7 +663,7 @@ void igl::copyleft::comiso::NRosyField::reduceSpace()
                     int fid1 = EF(eid, 1);
 
                     pFixed[eid] = true;
-                    p[eid] = roundl(2.0 / M_PI*(hard(fid1) - hard(fid0) - k(eid)));
+                    p[eid] = roundl(2.0 / std::numbers::pi*(hard(fid1) - hard(fid0) - k(eid)));
                 }
             }
         }
@@ -778,7 +676,7 @@ void igl::copyleft::comiso::NRosyField::reduceSpace()
 
 }
 
-double igl::copyleft::comiso::NRosyField::convert3DtoLocal(unsigned fid, const Vector3d& v)
+double geolio::miq::NRosyField::convert3DtoLocal(unsigned fid, const Vector3d& v)
 {
     using namespace std;
     using namespace Eigen;
@@ -790,7 +688,7 @@ double igl::copyleft::comiso::NRosyField::convert3DtoLocal(unsigned fid, const V
     return atan2(vp(1), vp(0));
 }
 
-Vector3d igl::copyleft::comiso::NRosyField::convertLocalto3D(unsigned fid, double a)
+Vector3d geolio::miq::NRosyField::convertLocalto3D(unsigned fid, double a)
 {
     using namespace std;
     using namespace Eigen;
@@ -799,9 +697,9 @@ Vector3d igl::copyleft::comiso::NRosyField::convertLocalto3D(unsigned fid, doubl
     return vp.transpose() * TPs[fid];
 }
 
-VectorXd igl::copyleft::comiso::NRosyField::angleDefect()
+VectorXd geolio::miq::NRosyField::angleDefect()
 {
-    VectorXd A = VectorXd::Constant(V.rows(), -2 * M_PI);
+    VectorXd A = VectorXd::Constant(V.rows(), -2 * std::numbers::pi);
 
     for (unsigned i = 0; i < F.rows(); ++i)
     {
@@ -818,7 +716,7 @@ VectorXd igl::copyleft::comiso::NRosyField::angleDefect()
     return A;
 }
 
-void igl::copyleft::comiso::NRosyField::findSingularities(int N)
+void geolio::miq::NRosyField::findSingularities(int N)
 {
     // Compute I0, see http://www.graphics.rwth-aachen.de/media/papers/bommes_zimmer_2009_siggraph_011.pdf for details
 
@@ -840,7 +738,7 @@ void igl::copyleft::comiso::NRosyField::findSingularities(int N)
     I0 = I0 + A;
 
     // normalize
-    I0 = I0 / (2 * M_PI);
+    I0 = I0 / (2 * std::numbers::pi);
 
     // round to integer (remove numerical noise)
     for (unsigned i = 0; i < I0.size(); ++i)
@@ -875,12 +773,12 @@ void igl::copyleft::comiso::NRosyField::findSingularities(int N)
     singularityIndex = I;
 }
 
-VectorXd igl::copyleft::comiso::NRosyField::getSingularityIndexPerVertex()
+VectorXd geolio::miq::NRosyField::getSingularityIndexPerVertex()
 {
     return singularityIndex;
 }
 
-void igl::copyleft::comiso::nrosy(
+void geolio::miq::nrosy(
     const MatrixXd& V,
     const MatrixXi& F,
     //hard constraints
@@ -896,17 +794,15 @@ void igl::copyleft::comiso::nrosy(
 )
 {
 
-    MatrixXd _N;
-    MatrixXi _EV;  MatrixXi _FE;  MatrixXi _EF;
-    MatrixXi _TT;  MatrixXi _TTi;
+    const Surface surface(V, F);
+    const auto& _N = surface.normals;
+    const auto& _EV = surface.endpoints;
+    const auto& _FE = surface.face_edges;
+    const auto& _EF = surface.edge_faces;
+    const auto& _TT = surface.adjacent;
+    const auto& _TTi = surface.opposite;
     VectorXd _k;
     using namespace std;
-    using namespace Eigen;
-    // Generate topological relations
-    cout << "Generating topological relations ...";
-    igl::triangle_triangle_adjacency(F, _TT, _TTi);
-    igl::edge_topology(V, F, _EV, _FE, _EF);
-    igl::per_face_normals(V, F, _N);
 
     // Flag border edges
     vector<bool> isBorderEdge;
@@ -914,10 +810,10 @@ void igl::copyleft::comiso::nrosy(
     for (unsigned i = 0; i < _EV.rows(); ++i)
         isBorderEdge[i] = (_EF(i, 0) == -1) || ((_EF(i, 1) == -1));
     NRosyField::computek(V, F, _N, _EV, _FE, _EF, isBorderEdge, _k);
-    cout << "done." << endl;
+
 
     // Init solver
-    igl::copyleft::comiso::NRosyField solver(V, F, _N, _EV, _FE, _EF, _TT, _TTi, _k);
+    geolio::miq::NRosyField solver(V, F, _N, _EV, _FE, _EF, _TT, _TTi, _k);
 
     // Add hard constraints
     for (unsigned i = 0; i < b.size(); ++i)
@@ -944,7 +840,7 @@ void igl::copyleft::comiso::nrosy(
     S = solver.getSingularityIndexPerVertex();
 }
 
-void igl::copyleft::comiso::nrosy(
+void geolio::miq::nrosy(
     const Eigen::MatrixXd& V,
     const Eigen::MatrixXi& F,
     const Eigen::VectorXi& b,
@@ -955,64 +851,4 @@ void igl::copyleft::comiso::nrosy(
 )
 {
     nrosy(V, F, b, bc, VectorXi(), VectorXd(), MatrixXd(), N, 0.5, R, S);
-}
-
-
-int igl::copyleft::comiso::NRosyField::SizeOF()
-{
-    if (!IsInited)
-    {
-        return 0;
-    }
-
-    int r = 0;
-    r += angles.size() * sizeof(double);
-
-    // Hard constraints
-    r += hard.size() * sizeof(double);
-    r += isHard.size() * sizeof(bool);
-
-    // Soft constraints
-    r += soft.size() * sizeof(double);
-    r += wSoft.size() * sizeof(double);
-
-
-    // Mesh
-    //r += V.size() * sizeof(double); - this is reference
-    //r += F.size() * sizeof(double); - this is reference
-
-    // Normals per face
-    r += __N.size() * sizeof(double);
-
-    // Per Edge information
-    r += __EV.size() * sizeof(int);
-    r += __FE.size() * sizeof(int);
-    r += __EF.size() * sizeof(int);
-    r += isBorderEdge.size() * sizeof(bool);
-
-    // Face Topology
-    r += __TT.size() * sizeof(int);
-    r += __TTi.size() * sizeof(int);
-
-    // Angle between two reference frames
-    r += __k.size() * sizeof(double);
-
-    // Jumps
-    r += p.size() * sizeof(int);
-    r += pFixed.size() * sizeof(bool);
-
-    // Singularity index
-    r += singularityIndex.size() * sizeof(double);
-
-    // Reference frame per triangle
-    r += TPs.size() * 2 * 3 * sizeof(double);
-
-
-    // System stuff
-    r += A.data().allocatedSize()*(sizeof(double) + sizeof(int));
-    r += b.size() * sizeof(double);
-    r += tag_t.size() * sizeof(int);
-    r += tag_p.size() * sizeof(int);
-
-    return r;
 }

@@ -61,18 +61,6 @@ if(GEOLIO_ENABLE_COMISO)
     #   #if GEOLIO_ENABLE_COMISO
     target_compile_definitions(${CURRENT_LIB_NAME} INTERFACE GEOLIO_ENABLE_COMISO=1)
 
-    # MIQ is built exactly when GEOLIO_ENABLE_COMISO is ON, and libigl is a hard
-    # requirement of MIQ. libigl is not fetched: it is either an installed package
-    # or the header-only source tree in LIBIGL_DIR, resolved by cmake/libigl.cmake.
-    include(libigl)
-    # LIBIGL_TARGET is resolved by include(libigl): an installed package's igl::core
-    # or igl::igl_core, or the geolio_libigl INTERFACE target wrapping a source
-    # tree's include directory. Both carry libigl's headers as an INTERFACE property,
-    # which is all src/geolio/MIQ needs for its <igl/...> includes. Only the core
-    # component is used: the igl::copyleft::* add-ons would pull in a second
-    # CoMISo/CGAL, while the MIQ code here uses the CoMISo target linked above.
-    target_link_libraries(${CURRENT_LIB_NAME} INTERFACE ${LIBIGL_TARGET})
-
     # Feature macro: defined when the MIQ pipeline is compiled (i.e. CoMISo is ON).
     # INTERFACE so the macro is also visible to consumers in their own translation
     # units; code may guard MIQ-specific includes/implementations with

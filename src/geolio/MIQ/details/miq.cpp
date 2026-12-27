@@ -7,58 +7,39 @@
 // obtain one at http://mozilla.org/MPL/2.0/.
 
 #include "miq.h"
-#include <igl/local_basis.h>
-#include <igl/triangle_triangle_adjacency.h>
-#include <igl/cut_mesh.h>
-
-// includes for VertexIndexing
-#include <igl/HalfEdgeIterator.h>
-#include <igl/is_border_vertex.h>
-#include <igl/vertex_triangle_adjacency.h>
-
-// includes for PoissonSolver
-#include <igl/slice_into.h>
-#include <igl/grad.h>
-#include <igl/cotmatrix.h>
-#include <igl/doublearea.h>
+#include "surface.h"
+#include <Eigen/Geometry>
+#include <Eigen/Sparse>
+#include <complex>
+#include <geolio/common/log.h>
+#include <stdexcept>
 #include <gmm/gmm.h>
 #include <CoMISo/Solver/ConstrainedSolver.hh>
 #include <CoMISo/Solver/MISolver.hh>
 #include <CoMISo/Solver/GMM_Tools.hh>
 
-//
-#include <igl/cross_field_mismatch.h>
-#include <igl/comb_frame_field.h>
-#include <igl/comb_cross_field.h>
-#include <igl/cut_mesh_from_singularities.h>
-#include <igl/find_cross_field_singularities.h>
-#include <igl/compute_frame_field_bisectors.h>
-#include <igl/rotate_vectors.h>
-
 #ifndef NDEBUG
 #include <fstream>
 #endif
 #include <iostream>
-#include <igl/matlab_format.h>
 
 #define DEBUGPRINT 0
 
 
-namespace igl {
-namespace copyleft {
-namespace comiso {
+namespace geolio::miq
+{
   struct SeamInfo
   {
     int v0,v0p;
     int integerVar;
     unsigned char MMatch;
 
-    IGL_INLINE SeamInfo(int _v0,
+    inline SeamInfo(int _v0,
                         int _v0p,
                         int _MMatch,
                         int _integerVar);
 
-    IGL_INLINE SeamInfo(const SeamInfo &S1);
+    inline SeamInfo(const SeamInfo &S1);
   };
 
   struct MeshSystemInfo
@@ -92,7 +73,7 @@ namespace comiso {
     ///this handle for mesh TODO: move with the other global variables
     MeshSystemInfo Handle_SystemInfo;
 
-    IGL_INLINE VertexIndexing(const Eigen::PlainObjectBase<DerivedV> &_V,
+    inline VertexIndexing(const Eigen::PlainObjectBase<DerivedV> &_V,
                               const Eigen::PlainObjectBase<DerivedF> &_F,
                               const Eigen::PlainObjectBase<DerivedV> &_Vcut,
                               const Eigen::PlainObjectBase<DerivedF> &_Fcut,
@@ -104,7 +85,7 @@ namespace comiso {
                               );
 
     // provide information about every vertex per seam
-    IGL_INLINE void InitSeamInfo();
+    inline void InitSeamInfo();
 
 
   private:
@@ -119,14 +100,14 @@ namespace comiso {
       }
     };
 
-    IGL_INLINE void GetSeamInfo(const int f0,
+    inline void GetSeamInfo(const int f0,
                                 const int f1,
                                 const int indexE,
                                 int &v0,int &v1,
                                 int &v0p,int &v1p,
                                 unsigned char &_MMatch);
 
-    IGL_INLINE std::vector<std::vector<VertexInfo> > GetVerticesPerSeam();
+    inline std::vector<std::vector<VertexInfo> > GetVerticesPerSeam();
   };
 
 
@@ -135,7 +116,7 @@ namespace comiso {
   {
 
   public:
-    IGL_INLINE void SolvePoisson(Eigen::VectorXd Stiffness,
+    inline void SolvePoisson(Eigen::VectorXd Stiffness,
                                  double vector_field_scale=0.1f,
                                  double grid_res=1.f,
                                  bool direct_round=true,
@@ -145,7 +126,7 @@ namespace comiso {
                                  std::vector<int> roundVertices = std::vector<int>(),
                                  std::vector<std::vector<int> > hardFeatures = std::vector<std::vector<int> >());
 
-    IGL_INLINE PoissonSolver(const Eigen::PlainObjectBase<DerivedV> &_V,
+    inline PoissonSolver(const Eigen::PlainObjectBase<DerivedV> &_V,
                              const Eigen::PlainObjectBase<DerivedF> &_F,
                              const Eigen::PlainObjectBase<DerivedV> &_Vcut,
                              const Eigen::PlainObjectBase<DerivedF> &_Fcut,
@@ -171,8 +152,8 @@ namespace comiso {
 
     // Internal:
     Eigen::VectorXd Handle_Stiffness;
-    std::vector<std::vector<int> > VF;
-    std::vector<std::vector<int> > VFi;
+    Eigen::VectorXi first_cut_vertex;
+
     Eigen::MatrixXd UV; // this is probably useless
 
     // Output:
@@ -229,65 +210,65 @@ namespace comiso {
     ///START COMMON MATH FUNCTIONS
     ///return the complex encoding the rotation
     ///for a given missmatch interval
-    IGL_INLINE std::complex<double> GetRotationComplex(int interval);
+    inline std::complex<double> GetRotationComplex(int interval);
     ///END COMMON MATH FUNCTIONS
 
     ///START FIXING VERTICES
     ///set a given vertex as fixed
-    IGL_INLINE void AddFixedVertex(int v);
+    inline void AddFixedVertex(int v);
 
     ///find vertex to fix in case we're using
     ///a vector field NB: multiple components not handled
-    IGL_INLINE void FindFixedVertField();
+    inline void FindFixedVertField();
 
     ///find hard constraint depending if using or not
     ///a vector field
-    IGL_INLINE void FindFixedVert();
+    inline void FindFixedVert();
 
-    IGL_INLINE int GetFirstVertexIndex(int v);
+    inline int GetFirstVertexIndex(int v);
 
     ///fix the vertices which are flagged as fixed
-    IGL_INLINE void FixBlockedVertex();
+    inline void FixBlockedVertex();
     ///END FIXING VERTICES
 
     ///HANDLING SINGULARITY
     //set the singularity round to integer location
-    IGL_INLINE void AddSingularityRound();
+    inline void AddSingularityRound();
 
-    IGL_INLINE void AddToRoundVertices(std::vector<int> ids);
+    inline void AddToRoundVertices(std::vector<int> ids);
 
     ///START GENERIC SYSTEM FUNCTIONS
     //build the laplacian matrix cyclyng over all rangemaps
     //and over all faces
-    IGL_INLINE void BuildLaplacianMatrix(double vfscale=1);
+    inline void BuildLaplacianMatrix(double vfscale=1);
 
     ///find different sized of the system
-    IGL_INLINE void FindSizes();
+    inline void FindSizes();
 
-    IGL_INLINE void AllocateSystem();
+    inline void AllocateSystem();
 
     ///intitialize the whole matrix
-    IGL_INLINE void InitMatrix();
+    inline void InitMatrix();
 
     ///map back coordinates after that
     ///the system has been solved
-    IGL_INLINE void MapCoords();
+    inline void MapCoords();
     ///END GENERIC SYSTEM FUNCTIONS
 
     ///set the constraints for the inter-range cuts
-    IGL_INLINE void BuildSeamConstraintsExplicitTranslation();
+    inline void BuildSeamConstraintsExplicitTranslation();
 
     ///set the constraints for the inter-range cuts
-    IGL_INLINE void BuildUserDefinedConstraints();
+    inline void BuildUserDefinedConstraints();
 
     ///call of the mixed integer solver
-    IGL_INLINE void MixedIntegerSolve(double cone_grid_res=1,
+    inline void MixedIntegerSolve(double cone_grid_res=1,
                                       bool direct_round=true,
                                       int localIter=0);
 
-    IGL_INLINE void clearUserConstraint();
+    inline void clearUserConstraint();
 
-    IGL_INLINE void addSharpEdgeConstraint(int fid, int vid);
+    inline void addSharpEdgeConstraint(int fid, int vid);
 
   };
 
@@ -308,10 +289,10 @@ namespace comiso {
 
     // Stiffness per face
     Eigen::VectorXd Handle_Stiffness;
-    DerivedV B1, B2, B3;
+
 
   public:
-    IGL_INLINE MIQ_class(const Eigen::PlainObjectBase<DerivedV> &V_,
+    inline MIQ_class(const Surface& surface, const Eigen::PlainObjectBase<DerivedV> &V_,
                          const Eigen::PlainObjectBase<DerivedF> &F_,
                          const Eigen::PlainObjectBase<DerivedV> &PD1_combed,
                          const Eigen::PlainObjectBase<DerivedV> &PD2_combed,
@@ -331,30 +312,28 @@ namespace comiso {
                          std::vector<std::vector<int> > hardFeatures = std::vector<std::vector<int> >());
 
 
-    IGL_INLINE void extractUV(Eigen::PlainObjectBase<DerivedU> &UV_out,
+    inline void extractUV(Eigen::PlainObjectBase<DerivedU> &UV_out,
                               Eigen::PlainObjectBase<DerivedF> &FUV_out);
 
   private:
-    IGL_INLINE int NumFlips(const Eigen::MatrixXd& WUV);
+    inline int NumFlips(const Eigen::MatrixXd& WUV);
 
-    IGL_INLINE double Distortion(int f, double h, const Eigen::MatrixXd& WUV);
+    inline double Distortion(int f, double h, const Eigen::MatrixXd& WUV);
 
-    IGL_INLINE double LaplaceDistortion(const int f, double h, const Eigen::MatrixXd& WUV);
+    inline double LaplaceDistortion(const int f, double h, const Eigen::MatrixXd& WUV);
 
-    IGL_INLINE bool updateStiffeningJacobianDistorsion(double grad_size, const Eigen::MatrixXd& WUV);
+    inline bool updateStiffeningJacobianDistorsion(double grad_size, const Eigen::MatrixXd& WUV);
 
-    IGL_INLINE bool IsFlipped(const Eigen::Vector2d &uv0,
+    inline bool IsFlipped(const Eigen::Vector2d &uv0,
                               const Eigen::Vector2d &uv1,
                               const Eigen::Vector2d &uv2);
 
-    IGL_INLINE bool IsFlipped(const int i, const Eigen::MatrixXd& WUV);
+    inline bool IsFlipped(const int i, const Eigen::MatrixXd& WUV);
 
   };
-};
-};
 }
 
-IGL_INLINE igl::copyleft::comiso::SeamInfo::SeamInfo(int _v0,
+inline geolio::miq::SeamInfo::SeamInfo(int _v0,
                                    int _v0p,
                                    int _MMatch,
                                    int _integerVar)
@@ -365,7 +344,7 @@ IGL_INLINE igl::copyleft::comiso::SeamInfo::SeamInfo(int _v0,
   MMatch=_MMatch;
 }
 
-IGL_INLINE igl::copyleft::comiso::SeamInfo::SeamInfo(const SeamInfo &S1)
+inline geolio::miq::SeamInfo::SeamInfo(const SeamInfo &S1)
 {
   v0=S1.v0;
   v0p=S1.v0p;
@@ -375,7 +354,7 @@ IGL_INLINE igl::copyleft::comiso::SeamInfo::SeamInfo(const SeamInfo &S1)
 
 
 template <typename DerivedV, typename DerivedF>
-IGL_INLINE igl::copyleft::comiso::VertexIndexing<DerivedV, DerivedF>::VertexIndexing(const Eigen::PlainObjectBase<DerivedV> &_V,
+inline geolio::miq::VertexIndexing<DerivedV, DerivedF>::VertexIndexing(const Eigen::PlainObjectBase<DerivedV> &_V,
                                                                    const Eigen::PlainObjectBase<DerivedF> &_F,
                                                                    const Eigen::PlainObjectBase<DerivedV> &_Vcut,
                                                                    const Eigen::PlainObjectBase<DerivedF> &_Fcut,
@@ -395,16 +374,12 @@ Handle_MMatch(_Handle_MMatch),
 Handle_Singular(_Handle_Singular),
 Handle_Seams(_Handle_Seams)
 {
-  #ifdef DEBUG_PRINT
-  cerr<<igl::matlab_format(Handle_Seams,"Handle_Seams");
-#endif
-
   Handle_SystemInfo.num_vert_variables=Vcut.rows();
   Handle_SystemInfo.num_integer_cuts=0;
 }
 
 template <typename DerivedV, typename DerivedF>
-IGL_INLINE void igl::copyleft::comiso::VertexIndexing<DerivedV, DerivedF>::GetSeamInfo(const int f0,
+inline void geolio::miq::VertexIndexing<DerivedV, DerivedF>::GetSeamInfo(const int f0,
                                                                      const int f1,
                                                                      const int indexE,
                                                                      int &v0,int &v1,
@@ -426,7 +401,7 @@ IGL_INLINE void igl::copyleft::comiso::VertexIndexing<DerivedV, DerivedF>::GetSe
 }
 
 template <typename DerivedV, typename DerivedF>
-IGL_INLINE std::vector<std::vector<typename igl::copyleft::comiso::VertexIndexing<DerivedV, DerivedF>::VertexInfo> > igl::copyleft::comiso::VertexIndexing<DerivedV, DerivedF>::GetVerticesPerSeam()
+inline std::vector<std::vector<typename geolio::miq::VertexIndexing<DerivedV, DerivedF>::VertexInfo> > geolio::miq::VertexIndexing<DerivedV, DerivedF>::GetVerticesPerSeam()
 {
   // Return value
   std::vector<std::vector<VertexInfo> >verticesPerSeam;
@@ -526,7 +501,7 @@ IGL_INLINE std::vector<std::vector<typename igl::copyleft::comiso::VertexIndexin
 }
 
 template <typename DerivedV, typename DerivedF>
-IGL_INLINE void igl::copyleft::comiso::VertexIndexing<DerivedV, DerivedF>::InitSeamInfo()
+inline void geolio::miq::VertexIndexing<DerivedV, DerivedF>::InitSeamInfo()
 {
   auto verticesPerSeam = GetVerticesPerSeam();
   Handle_SystemInfo.EdgeSeamInfo.clear();
@@ -592,7 +567,7 @@ IGL_INLINE void igl::copyleft::comiso::VertexIndexing<DerivedV, DerivedF>::InitS
 
 
 template <typename DerivedV, typename DerivedF>
-IGL_INLINE void igl::copyleft::comiso::PoissonSolver<DerivedV, DerivedF>::SolvePoisson(Eigen::VectorXd Stiffness,
+inline void geolio::miq::PoissonSolver<DerivedV, DerivedF>::SolvePoisson(Eigen::VectorXd Stiffness,
                                                                      double vector_field_scale,
                                                                      double grid_res,
                                                                      bool direct_round,
@@ -664,7 +639,7 @@ IGL_INLINE void igl::copyleft::comiso::PoissonSolver<DerivedV, DerivedF>::SolveP
 }
 
 template <typename DerivedV, typename DerivedF>
-IGL_INLINE igl::copyleft::comiso::PoissonSolver<DerivedV, DerivedF>
+inline geolio::miq::PoissonSolver<DerivedV, DerivedF>
 ::PoissonSolver(const Eigen::PlainObjectBase<DerivedV> &_V,
                 const Eigen::PlainObjectBase<DerivedF> &_F,
                 const Eigen::PlainObjectBase<DerivedV> &_Vcut,
@@ -690,14 +665,22 @@ Handle_SystemInfo(_Handle_SystemInfo)
   UV        = Eigen::MatrixXd(V.rows(),2);
   WUV       = Eigen::MatrixXd(F.rows(),6);
   UV_out    = Eigen::MatrixXd(Vcut.rows(),2);
-  igl::vertex_triangle_adjacency(V,F,VF,VFi);
+  first_cut_vertex.setConstant(V.rows(), -1);
+  for (int face = 0; face < F.rows(); ++face) {
+      for (int local = 0; local < 3; ++local) {
+          int& index = first_cut_vertex(F(face, local));
+          if (index < 0) {
+              index = Fcut(face, local);
+          }
+      }
+  }
 }
 
 ///START COMMON MATH FUNCTIONS
 ///return the complex encoding the rotation
 ///for a given missmatch interval
 template <typename DerivedV, typename DerivedF>
-IGL_INLINE std::complex<double> igl::copyleft::comiso::PoissonSolver<DerivedV, DerivedF>::GetRotationComplex(int interval)
+inline std::complex<double> geolio::miq::PoissonSolver<DerivedV, DerivedF>::GetRotationComplex(int interval)
 {
   assert((interval>=0)&&(interval<4));
 
@@ -715,7 +698,7 @@ IGL_INLINE std::complex<double> igl::copyleft::comiso::PoissonSolver<DerivedV, D
 ///START FIXING VERTICES
 ///set a given vertex as fixed
 template <typename DerivedV, typename DerivedF>
-IGL_INLINE void igl::copyleft::comiso::PoissonSolver<DerivedV, DerivedF>::AddFixedVertex(int v)
+inline void geolio::miq::PoissonSolver<DerivedV, DerivedF>::AddFixedVertex(int v)
 {
   n_fixed_vars++;
   Hard_constraints.push_back(v);
@@ -724,7 +707,7 @@ IGL_INLINE void igl::copyleft::comiso::PoissonSolver<DerivedV, DerivedF>::AddFix
 ///find vertex to fix in case we're using
 ///a vector field NB: multiple components not handled
 template <typename DerivedV, typename DerivedF>
-IGL_INLINE void igl::copyleft::comiso::PoissonSolver<DerivedV, DerivedF>::FindFixedVertField()
+inline void geolio::miq::PoissonSolver<DerivedV, DerivedF>::FindFixedVertField()
 {
   Hard_constraints.clear();
 
@@ -749,21 +732,24 @@ IGL_INLINE void igl::copyleft::comiso::PoissonSolver<DerivedV, DerivedF>::FindFi
 ///find hard constraint depending if using or not
 ///a vector field
 template <typename DerivedV, typename DerivedF>
-IGL_INLINE void igl::copyleft::comiso::PoissonSolver<DerivedV, DerivedF>::FindFixedVert()
+inline void geolio::miq::PoissonSolver<DerivedV, DerivedF>::FindFixedVert()
 {
   Hard_constraints.clear();
   FindFixedVertField();
 }
 
 template <typename DerivedV, typename DerivedF>
-IGL_INLINE int igl::copyleft::comiso::PoissonSolver<DerivedV, DerivedF>::GetFirstVertexIndex(int v)
+inline int geolio::miq::PoissonSolver<DerivedV, DerivedF>::GetFirstVertexIndex(int v)
 {
-  return Fcut(VF[v][0],VFi[v][0]);
+  if (v < 0 || v >= first_cut_vertex.size() || first_cut_vertex(v) < 0) {
+      LOG::Fail(std::invalid_argument("MIQ constraint requires a vertex incident to a triangle"));
+  }
+  return first_cut_vertex(v);
 }
 
 ///fix the vertices which are flagged as fixed
 template <typename DerivedV, typename DerivedF>
-IGL_INLINE void igl::copyleft::comiso::PoissonSolver<DerivedV, DerivedF>::FixBlockedVertex()
+inline void geolio::miq::PoissonSolver<DerivedV, DerivedF>::FixBlockedVertex()
 {
   int offset_row = num_cut_constraint*2;
 
@@ -800,7 +786,7 @@ IGL_INLINE void igl::copyleft::comiso::PoissonSolver<DerivedV, DerivedF>::FixBlo
 ///HANDLING SINGULARITY
 //set the singularity round to integer location
 template <typename DerivedV, typename DerivedF>
-IGL_INLINE void igl::copyleft::comiso::PoissonSolver<DerivedV, DerivedF>::AddSingularityRound()
+inline void geolio::miq::PoissonSolver<DerivedV, DerivedF>::AddSingularityRound()
 {
   for (unsigned int v=0;v<V.rows();v++)
   {
@@ -814,12 +800,14 @@ IGL_INLINE void igl::copyleft::comiso::PoissonSolver<DerivedV, DerivedF>::AddSin
 }
 
 template <typename DerivedV, typename DerivedF>
-IGL_INLINE void igl::copyleft::comiso::PoissonSolver<DerivedV, DerivedF>::AddToRoundVertices(std::vector<int> ids)
+inline void geolio::miq::PoissonSolver<DerivedV, DerivedF>::AddToRoundVertices(std::vector<int> ids)
 {
   for (size_t i = 0; i < ids.size(); ++i)
   {
-    if (ids[i] < 0 || ids[i] >= V.rows())
-      std::cerr << "WARNING: Ignored round vertex constraint, vertex " << ids[i] << " does not exist in the mesh." << std::endl;
+    if (ids[i] < 0 || ids[i] >= V.rows()) {
+        LOG::WARN("Ignoring invalid MIQ rounding vertex {}", ids[i]);
+        continue;
+    }
     int index0 = GetFirstVertexIndex(ids[i]);
     ids_to_round.push_back( index0*2   );
     ids_to_round.push_back((index0*2)+1);
@@ -828,18 +816,11 @@ IGL_INLINE void igl::copyleft::comiso::PoissonSolver<DerivedV, DerivedF>::AddToR
 
 ///START GENERIC SYSTEM FUNCTIONS
 template <typename DerivedV, typename DerivedF>
-IGL_INLINE void igl::copyleft::comiso::PoissonSolver<DerivedV, DerivedF>::BuildLaplacianMatrix(double vfscale)
+inline void geolio::miq::PoissonSolver<DerivedV, DerivedF>::BuildLaplacianMatrix(double vfscale)
 {
-  Eigen::VectorXi idx  = Eigen::VectorXi::LinSpaced(Vcut.rows(), 0, 2*Vcut.rows()-2);
-  Eigen::VectorXi idx2 = Eigen::VectorXi::LinSpaced(Vcut.rows(), 1, 2*Vcut.rows()-1);
-
-  // get gradient matrix
-  Eigen::SparseMatrix<double> G(Fcut.rows() * 3, Vcut.rows());
-  igl::grad(Vcut, Fcut, G);
-
-  // get triangle weights
-  Eigen::VectorXd dblA(Fcut.rows());
-  igl::doublearea(Vcut, Fcut, dblA);
+  Eigen::SparseMatrix<double> G;
+  Eigen::VectorXd dblA;
+  gradient(Vcut, Fcut, G, dblA);
 
   // compute intermediate result
   Eigen::SparseMatrix<double> G2;
@@ -848,10 +829,16 @@ IGL_INLINE void igl::copyleft::comiso::PoissonSolver<DerivedV, DerivedF>::BuildL
   ///  Compute LHS
   Eigen::SparseMatrix<double> Cotmatrix;
   Cotmatrix = 0.5 * G2 * G;
-  igl::slice_into(Cotmatrix, idx,  idx,  Lhs);
-  igl::slice_into(Cotmatrix, idx2, idx2, Lhs);
+  std::vector<Eigen::Triplet<double>> entries;
+  entries.reserve(2 * Cotmatrix.nonZeros());
+  for (int column = 0; column < Cotmatrix.outerSize(); ++column) {
+      for (Eigen::SparseMatrix<double>::InnerIterator entry(Cotmatrix, column); entry; ++entry) {
+          entries.emplace_back(2 * entry.row(), 2 * column, entry.value());
+          entries.emplace_back(2 * entry.row() + 1, 2 * column + 1, entry.value());
+      }
+  }
+  Lhs.setFromTriplets(entries.begin(), entries.end());
 
-  /// Compute RHS
   // reshape nrosy vectors
   const Eigen::MatrixXd u = Eigen::Map<const Eigen::MatrixXd>(PD1.data(),Fcut.rows()*3,1); // this mimics a reshape at the cost of a copy.
   const Eigen::MatrixXd v = Eigen::Map<const Eigen::MatrixXd>(PD2.data(),Fcut.rows()*3,1); // this mimics a reshape at the cost of a copy.
@@ -859,13 +846,15 @@ IGL_INLINE void igl::copyleft::comiso::PoissonSolver<DerivedV, DerivedF>::BuildL
   // multiply with weights
   Eigen::VectorXd rhs1 =  G2 * u * 0.5 * vfscale;
   Eigen::VectorXd rhs2 = -G2 * v * 0.5 * vfscale;
-  igl::slice_into(rhs1, idx,  1, rhs);
-  igl::slice_into(rhs2, idx2, 1, rhs);
+  for (int vertex = 0; vertex < Vcut.rows(); ++vertex) {
+      rhs(2 * vertex) = rhs1(vertex);
+      rhs(2 * vertex + 1) = rhs2(vertex);
+  }
 }
 
 ///find different sized of the system
 template <typename DerivedV, typename DerivedF>
-IGL_INLINE void igl::copyleft::comiso::PoissonSolver<DerivedV, DerivedF>::FindSizes()
+inline void geolio::miq::PoissonSolver<DerivedV, DerivedF>::FindSizes()
 {
   ///find the vertex that need to be fixed
   FindFixedVert();
@@ -904,7 +893,7 @@ IGL_INLINE void igl::copyleft::comiso::PoissonSolver<DerivedV, DerivedF>::FindSi
 }
 
 template <typename DerivedV, typename DerivedF>
-IGL_INLINE void igl::copyleft::comiso::PoissonSolver<DerivedV, DerivedF>::AllocateSystem()
+inline void geolio::miq::PoissonSolver<DerivedV, DerivedF>::AllocateSystem()
 {
   Lhs.resize(n_vert_vars * 2, n_vert_vars * 2);
   Constraints.resize(num_constraint_equations, num_total_vars);
@@ -919,7 +908,7 @@ IGL_INLINE void igl::copyleft::comiso::PoissonSolver<DerivedV, DerivedF>::Alloca
 
 ///intitialize the whole matrix
 template <typename DerivedV, typename DerivedF>
-IGL_INLINE void igl::copyleft::comiso::PoissonSolver<DerivedV, DerivedF>::InitMatrix()
+inline void geolio::miq::PoissonSolver<DerivedV, DerivedF>::InitMatrix()
 {
   FindSizes();
   AllocateSystem();
@@ -928,7 +917,7 @@ IGL_INLINE void igl::copyleft::comiso::PoissonSolver<DerivedV, DerivedF>::InitMa
 ///map back coordinates after that
 ///the system has been solved
 template <typename DerivedV, typename DerivedF>
-IGL_INLINE void igl::copyleft::comiso::PoissonSolver<DerivedV, DerivedF>::MapCoords()
+inline void geolio::miq::PoissonSolver<DerivedV, DerivedF>::MapCoords()
 {
   ///map coords to faces
   for (unsigned int f=0;f<Fcut.rows();f++)
@@ -958,7 +947,7 @@ IGL_INLINE void igl::copyleft::comiso::PoissonSolver<DerivedV, DerivedF>::MapCoo
 
 ///set the constraints for the inter-range cuts
 template <typename DerivedV, typename DerivedF>
-IGL_INLINE void igl::copyleft::comiso::PoissonSolver<DerivedV, DerivedF>::BuildSeamConstraintsExplicitTranslation()
+inline void geolio::miq::PoissonSolver<DerivedV, DerivedF>::BuildSeamConstraintsExplicitTranslation()
 {
   ///current constraint row
   int constr_row = 0;
@@ -1008,7 +997,7 @@ IGL_INLINE void igl::copyleft::comiso::PoissonSolver<DerivedV, DerivedF>::BuildS
 
 ///set the constraints for the inter-range cuts
 template <typename DerivedV, typename DerivedF>
-IGL_INLINE void igl::copyleft::comiso::PoissonSolver<DerivedV, DerivedF>::BuildUserDefinedConstraints()
+inline void geolio::miq::PoissonSolver<DerivedV, DerivedF>::BuildUserDefinedConstraints()
 {
   /// the user defined constraints are at the end
   int offset_row = num_cut_constraint*2 + n_fixed_vars*2;
@@ -1032,7 +1021,7 @@ IGL_INLINE void igl::copyleft::comiso::PoissonSolver<DerivedV, DerivedF>::BuildU
 
 ///call of the mixed integer solver
 template <typename DerivedV, typename DerivedF>
-IGL_INLINE void igl::copyleft::comiso::PoissonSolver<DerivedV, DerivedF>::MixedIntegerSolve(double cone_grid_res,
+inline void geolio::miq::PoissonSolver<DerivedV, DerivedF>::MixedIntegerSolve(double cone_grid_res,
                                                                           bool direct_round,
                                                                           int localIter)
 {
@@ -1122,14 +1111,14 @@ IGL_INLINE void igl::copyleft::comiso::PoissonSolver<DerivedV, DerivedF>::MixedI
 }
 
 template <typename DerivedV, typename DerivedF>
-IGL_INLINE void igl::copyleft::comiso::PoissonSolver<DerivedV, DerivedF>::clearUserConstraint()
+inline void geolio::miq::PoissonSolver<DerivedV, DerivedF>::clearUserConstraint()
 {
   num_userdefined_constraint = 0;
   userdefined_constraints.clear();
 }
 
 template <typename DerivedV, typename DerivedF>
-IGL_INLINE void igl::copyleft::comiso::PoissonSolver<DerivedV, DerivedF>::addSharpEdgeConstraint(int fid, int vid)
+inline void geolio::miq::PoissonSolver<DerivedV, DerivedF>::addSharpEdgeConstraint(int fid, int vid)
 {
   // prepare constraint
   std::vector<int> c(Handle_SystemInfo.num_vert_variables*2 + 1);
@@ -1169,7 +1158,7 @@ IGL_INLINE void igl::copyleft::comiso::PoissonSolver<DerivedV, DerivedF>::addSha
 
 
 template <typename DerivedV, typename DerivedF, typename DerivedU>
-IGL_INLINE igl::copyleft::comiso::MIQ_class<DerivedV, DerivedF, DerivedU>::MIQ_class(const Eigen::PlainObjectBase<DerivedV> &V_,
+inline geolio::miq::MIQ_class<DerivedV, DerivedF, DerivedU>::MIQ_class(const Surface& surface, const Eigen::PlainObjectBase<DerivedV> &V_,
                                                                    const Eigen::PlainObjectBase<DerivedF> &F_,
                                                                    const Eigen::PlainObjectBase<DerivedV> &PD1_combed,
                                                                    const Eigen::PlainObjectBase<DerivedV> &PD2_combed,
@@ -1190,10 +1179,9 @@ IGL_INLINE igl::copyleft::comiso::MIQ_class<DerivedV, DerivedF, DerivedU>::MIQ_c
 V(V_),
 F(F_)
 {
-  igl::cut_mesh(V, F, Handle_Seams, Vcut, Fcut);
-
-  igl::local_basis(V,F,B1,B2,B3);
-  igl::triangle_triangle_adjacency(F,TT,TTi);
+  cut_surface(V, F, surface, Handle_Seams, Vcut, Fcut);
+  TT = surface.adjacent;
+  TTi = surface.opposite;
 
   // Prepare indexing for the linear system
   VertexIndexing<DerivedV, DerivedF> VInd(V, F, Vcut, Fcut, TT, TTi, Handle_MMatch, Handle_Singular, Handle_Seams);
@@ -1239,7 +1227,7 @@ F(F_)
 }
 
 template <typename DerivedV, typename DerivedF, typename DerivedU>
-IGL_INLINE void igl::copyleft::comiso::MIQ_class<DerivedV, DerivedF, DerivedU>::extractUV(Eigen::PlainObjectBase<DerivedU> &UV_out,
+inline void geolio::miq::MIQ_class<DerivedV, DerivedF, DerivedU>::extractUV(Eigen::PlainObjectBase<DerivedU> &UV_out,
                                                                         Eigen::PlainObjectBase<DerivedF> &FUV_out)
 {
   UV_out = this->UV_out;
@@ -1247,7 +1235,7 @@ IGL_INLINE void igl::copyleft::comiso::MIQ_class<DerivedV, DerivedF, DerivedU>::
 }
 
 template <typename DerivedV, typename DerivedF, typename DerivedU>
-IGL_INLINE int igl::copyleft::comiso::MIQ_class<DerivedV, DerivedF, DerivedU>::NumFlips(const Eigen::MatrixXd& WUV)
+inline int geolio::miq::MIQ_class<DerivedV, DerivedF, DerivedU>::NumFlips(const Eigen::MatrixXd& WUV)
 {
   int numFl=0;
   for (unsigned int i=0;i<F.rows();i++)
@@ -1259,7 +1247,7 @@ IGL_INLINE int igl::copyleft::comiso::MIQ_class<DerivedV, DerivedF, DerivedU>::N
 }
 
 template <typename DerivedV, typename DerivedF, typename DerivedU>
-IGL_INLINE double igl::copyleft::comiso::MIQ_class<DerivedV, DerivedF, DerivedU>::Distortion(int f, double h, const Eigen::MatrixXd& WUV)
+inline double geolio::miq::MIQ_class<DerivedV, DerivedF, DerivedU>::Distortion(int f, double h, const Eigen::MatrixXd& WUV)
 {
   assert(h > 0);
 
@@ -1347,7 +1335,7 @@ IGL_INLINE double igl::copyleft::comiso::MIQ_class<DerivedV, DerivedF, DerivedU>
 //  @return     distortion laplacian for f
 ///////////////////////////////////////////////////////////////////////////
 template <typename DerivedV, typename DerivedF, typename DerivedU>
-IGL_INLINE double igl::copyleft::comiso::MIQ_class<DerivedV, DerivedF, DerivedU>::LaplaceDistortion(const int f, double h, const Eigen::MatrixXd& WUV)
+inline double geolio::miq::MIQ_class<DerivedV, DerivedF, DerivedU>::LaplaceDistortion(const int f, double h, const Eigen::MatrixXd& WUV)
 {
   double mydist = Distortion(f, h, WUV);
   double lapl=0;
@@ -1360,7 +1348,7 @@ IGL_INLINE double igl::copyleft::comiso::MIQ_class<DerivedV, DerivedF, DerivedU>
 }
 
 template <typename DerivedV, typename DerivedF, typename DerivedU>
-IGL_INLINE bool igl::copyleft::comiso::MIQ_class<DerivedV, DerivedF, DerivedU>::updateStiffeningJacobianDistorsion(double grad_size, const Eigen::MatrixXd& WUV)
+inline bool geolio::miq::MIQ_class<DerivedV, DerivedF, DerivedU>::updateStiffeningJacobianDistorsion(double grad_size, const Eigen::MatrixXd& WUV)
 {
   bool flipped = NumFlips(WUV)>0;
 
@@ -1396,7 +1384,7 @@ IGL_INLINE bool igl::copyleft::comiso::MIQ_class<DerivedV, DerivedF, DerivedU>::
 }
 
 template <typename DerivedV, typename DerivedF, typename DerivedU>
-IGL_INLINE bool igl::copyleft::comiso::MIQ_class<DerivedV, DerivedF, DerivedU>::IsFlipped(const Eigen::Vector2d &uv0,
+inline bool geolio::miq::MIQ_class<DerivedV, DerivedF, DerivedU>::IsFlipped(const Eigen::Vector2d &uv0,
                                                                         const Eigen::Vector2d &uv1,
                                                                         const Eigen::Vector2d &uv2)
 {
@@ -1408,7 +1396,7 @@ IGL_INLINE bool igl::copyleft::comiso::MIQ_class<DerivedV, DerivedF, DerivedU>::
 }
 
 template <typename DerivedV, typename DerivedF, typename DerivedU>
-IGL_INLINE bool igl::copyleft::comiso::MIQ_class<DerivedV, DerivedF, DerivedU>::IsFlipped(
+inline bool geolio::miq::MIQ_class<DerivedV, DerivedF, DerivedU>::IsFlipped(
   const int i, const Eigen::MatrixXd& WUV)
 {
   Eigen::Vector2d uv0,uv1,uv2;
@@ -1423,52 +1411,7 @@ IGL_INLINE bool igl::copyleft::comiso::MIQ_class<DerivedV, DerivedF, DerivedU>::
 
 
 template <typename DerivedV, typename DerivedF, typename DerivedU>
-void igl::copyleft::comiso::miq(
-  const Eigen::PlainObjectBase<DerivedV> &V,
-  const Eigen::PlainObjectBase<DerivedF> &F,
-  const Eigen::PlainObjectBase<DerivedV> &PD1_combed,
-  const Eigen::PlainObjectBase<DerivedV> &PD2_combed,
-  const Eigen::Matrix<int, Eigen::Dynamic, 3> &Handle_MMatch,
-  const Eigen::Matrix<int, Eigen::Dynamic, 1> &Handle_Singular,
-  const Eigen::Matrix<int, Eigen::Dynamic, 3> &Handle_Seams,
-  Eigen::PlainObjectBase<DerivedU> &UV,
-  Eigen::PlainObjectBase<DerivedF> &FUV,
-  double GradientSize,
-  double Stiffness,
-  bool DirectRound,
-  int iter,
-  int localIter,
-  bool DoRound,
-  bool SingularityRound,
-  std::vector<int> roundVertices,
-  std::vector<std::vector<int> > hardFeatures)
-{
-  GradientSize = GradientSize/(V.colwise().maxCoeff()-V.colwise().minCoeff()).norm();
-
-  igl::copyleft::comiso::MIQ_class<DerivedV, DerivedF, DerivedU> miq(V,
-    F,
-    PD1_combed,
-    PD2_combed,
-    Handle_MMatch,
-    Handle_Singular,
-    Handle_Seams,
-    UV,
-    FUV,
-    GradientSize,
-    Stiffness,
-    DirectRound,
-    iter,
-    localIter,
-    DoRound,
-    SingularityRound,
-    roundVertices,
-    hardFeatures);
-
-  miq.extractUV(UV,FUV);
-}
-
-template <typename DerivedV, typename DerivedF, typename DerivedU>
-void igl::copyleft::comiso::miq(
+void geolio::miq::miq(
     const Eigen::PlainObjectBase<DerivedV> &V,
     const Eigen::PlainObjectBase<DerivedF> &F,
     const Eigen::PlainObjectBase<DerivedV> &PD1,
@@ -1486,31 +1429,15 @@ void igl::copyleft::comiso::miq(
     std::vector<std::vector<int> > hardFeatures)
 {
 
-  DerivedV BIS1, BIS2;
-  igl::compute_frame_field_bisectors(V, F, PD1, PD2, BIS1, BIS2);
-
-  DerivedV BIS1_combed, BIS2_combed;
-  igl::comb_cross_field(V, F, BIS1, BIS2, BIS1_combed, BIS2_combed);
-
-  DerivedF Handle_MMatch;
-  igl::cross_field_mismatch(V, F, BIS1_combed, BIS2_combed, true, Handle_MMatch);
-
-  Eigen::Matrix<int, Eigen::Dynamic, 1> isSingularity, singularityIndex;
-  igl::find_cross_field_singularities(V, F, Handle_MMatch, isSingularity, singularityIndex);
-
-  Eigen::Matrix<int, Eigen::Dynamic, 3> Handle_Seams;
-  igl::cut_mesh_from_singularities(V, F, Handle_MMatch, Handle_Seams);
-
-  DerivedV PD1_combed, PD2_combed;
-  igl::comb_frame_field(V, F, PD1, PD2, BIS1_combed, BIS2_combed, PD1_combed, PD2_combed);
-
-  igl::copyleft::comiso::miq(V,
-           F,
-           PD1_combed,
-           PD2_combed,
-           Handle_MMatch,
-           isSingularity,
-           Handle_Seams,
+  const Surface surface(V, F);
+  const Field field = comb_field(V, F, surface, PD1, PD2);
+  GradientSize /= (V.colwise().maxCoeff() - V.colwise().minCoeff()).norm();
+  MIQ_class<DerivedV, DerivedF, DerivedU> solver(surface, V, F,
+           field.first,
+           field.second,
+           field.mismatch,
+           field.singular,
+           field.seams,
            UV,
            FUV,
            GradientSize,
@@ -1522,12 +1449,7 @@ void igl::copyleft::comiso::miq(
            SingularityRound,
            roundVertices,
            hardFeatures);
-
+  solver.extractUV(UV, FUV);
 }
 
-// #ifdef IGL_STATIC_LIBRARY
-// Explicit template specialization
-template void igl::copyleft::comiso::miq<Eigen::MatrixX3d, Eigen::MatrixX3i, Eigen::MatrixXd >(Eigen::PlainObjectBase<Eigen::MatrixX3d > const&, Eigen::PlainObjectBase<Eigen::MatrixX3i > const&, Eigen::PlainObjectBase<Eigen::MatrixX3d > const&, Eigen::PlainObjectBase<Eigen::MatrixX3d > const&, Eigen::PlainObjectBase<Eigen::MatrixXd >&, Eigen::PlainObjectBase<Eigen::MatrixX3i >&, double, double, bool, int, int, bool, bool, std::vector<int, std::allocator<int> >, std::vector<std::vector<int, std::allocator<int> >, std::allocator<std::vector<int, std::allocator<int> > > >);
-template void igl::copyleft::comiso::miq<Eigen::MatrixXd, Eigen::MatrixXi, Eigen::MatrixXd >(Eigen::PlainObjectBase<Eigen::MatrixXd > const&, Eigen::PlainObjectBase<Eigen::MatrixXi > const&, Eigen::PlainObjectBase<Eigen::MatrixXd > const&, Eigen::PlainObjectBase<Eigen::MatrixXd > const&, Eigen::MatrixX3i const&, Eigen::VectorXi const&, Eigen::MatrixX3i const&, Eigen::PlainObjectBase<Eigen::MatrixXd >&, Eigen::PlainObjectBase<Eigen::MatrixXi >&, double, double, bool, int, int, bool, bool, std::vector<int, std::allocator<int> >, std::vector<std::vector<int, std::allocator<int> >, std::allocator<std::vector<int, std::allocator<int> > > >);
-template void igl::copyleft::comiso::miq<Eigen::MatrixXd, Eigen::MatrixXi, Eigen::MatrixXd >(Eigen::PlainObjectBase<Eigen::MatrixXd > const&, Eigen::PlainObjectBase<Eigen::MatrixXi > const&, Eigen::PlainObjectBase<Eigen::MatrixXd > const&, Eigen::PlainObjectBase<Eigen::MatrixXd > const&, Eigen::PlainObjectBase<Eigen::MatrixXd >&, Eigen::PlainObjectBase<Eigen::MatrixXi >&, double, double, bool, int, int, bool, bool, std::vector<int, std::allocator<int> >, std::vector<std::vector<int, std::allocator<int> >, std::allocator<std::vector<int, std::allocator<int> > > >);
-// #endif
+template void geolio::miq::miq<Eigen::MatrixXd, Eigen::MatrixXi, Eigen::MatrixXd >(Eigen::PlainObjectBase<Eigen::MatrixXd > const&, Eigen::PlainObjectBase<Eigen::MatrixXi > const&, Eigen::PlainObjectBase<Eigen::MatrixXd > const&, Eigen::PlainObjectBase<Eigen::MatrixXd > const&, Eigen::PlainObjectBase<Eigen::MatrixXd >&, Eigen::PlainObjectBase<Eigen::MatrixXi >&, double, double, bool, int, int, bool, bool, std::vector<int, std::allocator<int> >, std::vector<std::vector<int, std::allocator<int> >, std::allocator<std::vector<int, std::allocator<int> > > >);

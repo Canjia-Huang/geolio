@@ -25,26 +25,11 @@ endif()
 # that consumes it.
 option(GEOLIO_ENABLE_LBFGS_LITE "Build with the LBFGS-Lite header-only L-BFGS optimizer" OFF)
 
-# Use the CoMISo mixed-integer constrained solver (https://github.com/libigl/CoMISo)
-# as the backend of the MIQ pipeline. When ON, the MIQ module in src/geolio/MIQ is
-# built as well: its CMakeLists.txt fetches CoMISo via FetchContent, resolves
-# libigl (see cmake/libigl.cmake), and defines the GEOLIO_ENABLE_COMISO macro for
-# code that consumes it. Conversely, MIQ is not built when this is OFF. Turning it
-# ON makes libigl a hard requirement: an installed libigl package is preferred,
-# otherwise the header-only source tree in LIBIGL_DIR is used instead. Neither
-# present is a configure error.
-option(GEOLIO_ENABLE_COMISO "Build with the CoMISo mixed-integer constrained solver (also builds MIQ)" OFF)
+option(GEOLIO_ENABLE_COMISO "Build with the CoMISo mixed-integer constrained solver (also builds MIQ)" ON)
 
 # Location of the Geogram source tree. Defaults to the GEOGRAM_DIR environment
 # variable; overridable at configure time with -DGEOGRAM_DIR=...
 set(GEOGRAM_DIR "$ENV{GEOGRAM_DIR}" CACHE PATH "Path to the Geogram source directory (defaults to the GEOGRAM_DIR environment variable)")
-
-# Location of the libigl source tree, used only as a fallback for MIQ: libigl is
-# header-only, so when no installed libigl package is found this include directory is
-# used directly and no install is needed. Defaults to the LIBIGL_DIR environment
-# variable; overridable at configure time with -DLIBIGL_DIR=... Distinguished from the
-# lowercase `libigl_DIR` that find_package itself sets for an installed package.
-set(LIBIGL_DIR "$ENV{LIBIGL_DIR}" CACHE PATH "Path to the libigl source directory (defaults to the LIBIGL_DIR environment variable)")
 
 if(WIN32)
     set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} /utf-8")
