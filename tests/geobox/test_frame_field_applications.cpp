@@ -285,8 +285,34 @@ namespace geolio::test
         check_cover<CubeCoverPanel>("cubecover_uvw", CubeCover::Mode::IntegerGridMap);
     }
 
+    TEST(FrameFieldApplications, AlgoHexDefaultsToIntegerGridOnUnitCube) {
+        GEO::Mesh mesh;
+        for (GEO::index_t v = 0; v < 8; ++v)
+            mesh.vertices.create_vertex(GEO::vec3(v & 1, (v >> 1) & 1, v >> 2));
+        constexpr GEO::index_t ring[] = {1, 3, 2, 6, 4, 5, 1};
+        std::vector<double> frames;
+        for (GEO::index_t i = 0; i < 6; ++i) {
+            mesh.cells.create_tet(0, ring[i], ring[i + 1], 7);
+            frames.insert(frames.end(), {1, 0, 0, 0, 1, 0, 0, 0, 1});
+        }
+        const auto source = std::make_shared<geobox::MeshObject>("cube", "", mesh);
+        const auto field = std::make_shared<geobox::DirectionalObject>("axes", "", 3, frames);
+        ASSERT_TRUE(field->attach_to(source, GEO::MESH_CELLS));
+        geobox::ApplicationObjects scene{source, field};
+        AlgoHexCoverPanel panel(scene);
+        panel.selected_field_ = field;
+        panel.perform(source);
+        ASSERT_EQ(scene.size(), 3u) << panel.message_;
+        EXPECT_EQ(scene.back()->name(), "AlgoHex CubeCover Grid (cube)");
+        GEO::Attribute<GEO::vec3> uvw;
+        ASSERT_TRUE(uvw.bind_if_is_defined(source->mesh().cell_corners.attributes(), "algohex_uvw"));
+        for (GEO::index_t c = 0; c < uvw.size(); ++c)
+            for (GEO::index_t k = 0; k < 3; ++k)
+                EXPECT_NEAR(uvw[c][k], std::round(uvw[c][k]), 1e-9);
+    }
+
     TEST(FrameFieldApplications, AlgoHexCubeCoverSuppliedFrames) {
-        check_cover<AlgoHexCoverPanel>("algohex_uvw", CubeCover::Mode::Seamless);
+        check_cover<AlgoHexCoverPanel>("algohex_uvw", CubeCover::Mode::IntegerGridMap);
     }
 
     TEST(FrameFieldApplications, SingularitiesUseAttachedFieldsAndDisplayIndices) {
@@ -502,6 +528,8 @@ namespace geolio::test
         click_perform(grid);
         EXPECT_EQ(grid.selected_uvw_.name, "cubecover_uvw");
         EXPECT_EQ(scene.back()->name(), "Integer Grid (sample)");
+        // The two-tet fixture collapses under integer boundary constraints.
+        algohex_cover.mode_ = static_cast<int>(CubeCover::Mode::Seamless);
         algohex_cover.scale_ = 3.;
         click_perform(algohex_cover);
         EXPECT_EQ(scene.back()->name(), "AlgoHex CubeCover Grid (sample)");
