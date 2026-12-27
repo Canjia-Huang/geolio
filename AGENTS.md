@@ -3,6 +3,12 @@
 Apply these conventions to future changes in this repository, including tests.
 Follow the surrounding module's formatting and preserve existing caller contracts.
 
+## Module boundaries
+
+- When working on a module, keep new code within that module. If adding code
+  to another module is necessary, explain why and obtain the user's explicit
+  approval before making that addition.
+
 ## Solver refactoring
 
 - Preserve numerical results across structural changes. Update header guards,
