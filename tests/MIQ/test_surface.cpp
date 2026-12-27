@@ -1,6 +1,6 @@
 #include <geolio/MIQ/cross_field_matching.h>
-#include <geolio/MIQ/nrosy.h>
-#include <geolio/MIQ/miq.h>
+#include <geolio/MIQ/nrosy_field.h>
+#include <geolio/MIQ/mixed_integer_quadrangulation.h>
 #include <cmath>
 #include <limits>
 #include <numbers>

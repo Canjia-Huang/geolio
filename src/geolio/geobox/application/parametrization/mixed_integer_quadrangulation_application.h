@@ -7,7 +7,7 @@
 #include <geolio/geobox/application/base_application.h>
 #include <geolio/geobox/object/mesh_object.h>
 #include <geolio/common/log.h>
-#include <geolio/MIQ/miq.h>
+#include <geolio/MIQ/mixed_integer_quadrangulation.h>
 #include <algorithm>
 #include <cmath>
 #include <limits>

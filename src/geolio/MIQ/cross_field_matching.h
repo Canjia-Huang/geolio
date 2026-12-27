@@ -1,6 +1,6 @@
 #pragma once
 
-#include "details/surface.h"
+#include "miq_surface.h"
 
 namespace geolio
 {

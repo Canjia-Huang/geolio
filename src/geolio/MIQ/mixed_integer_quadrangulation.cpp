@@ -2,9 +2,9 @@
 // Created by huangcanjia <huangcanjia0214@gmail.com> on 2026/9/19.
 // Copyright (c) 2026 Graphics@XMU (https://graphics.xmu.edu.cn). All rights reserved.
 //
-#include "miq.h"
-#include "details/miq.h"
-#include "nrosy.h"
+#include "mixed_integer_quadrangulation.h"
+#include "miq_parameterization.h"
+#include "nrosy_field.h"
 #include <geolio/common/log.h>
 #include <geogram/basic/geometry.h>
 #include <limits>

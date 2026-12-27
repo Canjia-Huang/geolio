@@ -6,9 +6,9 @@
 // This Source Code Form is subject to the terms of the Mozilla Public License
 // v. 2.0. If a copy of the MPL was not distributed with this file, You can
 // obtain one at http://mozilla.org/MPL/2.0/.
-#ifndef GEOLIO_DETAILS_MIQ_H
-#define GEOLIO_DETAILS_MIQ_H
-#include "surface.h"
+#ifndef GEOLIO_MIQ_PARAMETERIZATION_H
+#define GEOLIO_MIQ_PARAMETERIZATION_H
+#include "miq_surface.h"
 namespace geolio
 {
     class MixedIntegerQuadrangulation;

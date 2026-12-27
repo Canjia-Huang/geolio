@@ -7,10 +7,10 @@
 // v. 2.0. If a copy of the MPL was not distributed with this file, You can
 // obtain one at http://mozilla.org/MPL/2.0/.
 
-#include "miq.h"
-#include "surface.h"
+#include "miq_parameterization.h"
+#include "miq_surface.h"
 #include <Eigen/Geometry>
-#include "../miq.h"
+#include "mixed_integer_quadrangulation.h"
 #include <algorithm>
 #include <cmath>
 #include <complex>
@@ -22,7 +22,7 @@
 #include <CoMISo/Solver/MISolver.hh>
 #include <CoMISo/Solver/GMM_Tools.hh>
 
-#include "../cross_field_matching.h"
+#include "cross_field_matching.h"
 #include <array>
 #include <list>
 #include <limits>
