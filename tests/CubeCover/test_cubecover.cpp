@@ -5,10 +5,10 @@
 #include <geolio/CubeCover/cubecover.h>
 #include <geolio/CubeCover/algohex_cubecover.h>
 #include <geolio/CubeCover/scof_cubecover.h>
+#include <geolio/common/log.h>
 #include <geolio/common/octahedral_rotations.h>
 #include <gtest/gtest.h>
 #include <spdlog/sinks/ringbuffer_sink.h>
-#include <spdlog/spdlog.h>
 #include <algorithm>
 #include <array>
 #include <fstream>
@@ -17,8 +17,41 @@
 #include <limits>
 #include <memory>
 #include <set>
+#include <string>
+#include <vector>
 
 namespace geolio::test {
+    namespace
+    {
+        /// Captures library diagnostics for one test without replacing existing sinks.
+        class ScopedLogCapture final {
+        public:
+            /// Attach to the logger in the module that runs the solver.
+            ScopedLogCapture() {
+                sink_->set_pattern("%l %v");
+                logger_->sinks().push_back(sink_);
+            }
+
+            ScopedLogCapture(const ScopedLogCapture&) = delete;
+            ScopedLogCapture& operator=(const ScopedLogCapture&) = delete;
+
+            /// Remove only this capture, including on early test exits.
+            ~ScopedLogCapture() {
+                std::erase(logger_->sinks(), sink_);
+            }
+
+            /// Return the most recent diagnostics with their severity.
+            [[nodiscard]] std::vector<std::string> messages() const {
+                return sink_->last_formatted();
+            }
+
+        private:
+            const std::shared_ptr<spdlog::logger> logger_ = geolio::LOG::detail::LibraryDefaultLogger();
+            const std::shared_ptr<spdlog::sinks::ringbuffer_sink_mt> sink_ =
+                std::make_shared<spdlog::sinks::ringbuffer_sink_mt>(8);
+        };
+    }
+
     /// Supplies test constraints directly, independently of SCOF field generation.
     class PrescribedCubeCover final : public geolio::CubeCover {
     public:
@@ -202,15 +235,12 @@ namespace geolio::test {
         cube();
         geolio::AlgoHexCubeCover field(mesh,out);
         field.repair_iterations = 0;
-        const auto capture = std::make_shared<spdlog::sinks::ringbuffer_sink_mt>(8);
-        auto& sinks = spdlog::default_logger()->sinks();
-        sinks.push_back(capture);
+        const ScopedLogCapture capture;
         field.edge_valences = {{0,1,1}};
         EXPECT_NO_THROW(field.solve(frames));
         field.edge_valences = {{0,1,2}};
         EXPECT_NO_THROW(field.solve(frames));
-        sinks.pop_back();
-        const auto messages = capture->last_formatted();
+        const auto messages = capture.messages();
         ASSERT_EQ(messages.size(),1u);
         EXPECT_NE(messages.front().find("1 inconsistent edge"),std::string::npos);
     }
@@ -514,10 +544,7 @@ namespace geolio::test {
 
     TEST_F(CubeCoverTest, WarnsOnceForRedundantGridAlignment) {
         cube();
-        const auto capture = std::make_shared<spdlog::sinks::ringbuffer_sink_mt>(8);
-        capture->set_pattern("%l %v");
-        auto& sinks = spdlog::default_logger()->sinks();
-        sinks.push_back(capture);
+        const ScopedLogCapture capture;
         EXPECT_NO_THROW(run());
         solver->align_boundary = true;
         EXPECT_NO_THROW(run());
@@ -530,9 +557,8 @@ namespace geolio::test {
         EXPECT_NO_THROW(run());
         solver->mode = geolio::CubeCover::Mode::GridAutomorphism;
         EXPECT_NO_THROW(run());
-        sinks.pop_back();
 
-        const auto entries = capture->last_formatted();
+        const auto entries = capture.messages();
         ASSERT_EQ(entries.size(), 3u);
         for (const auto& entry : entries)
             EXPECT_TRUE(entry.starts_with("warning IntegerGridMap"));
@@ -543,10 +569,7 @@ namespace geolio::test {
 
     TEST_F(CubeCoverTest, LogsEachFailureOnce) {
         tet();
-        const auto capture = std::make_shared<spdlog::sinks::ringbuffer_sink_mt>(8);
-        capture->set_pattern("%l %v");
-        auto& sinks = spdlog::default_logger()->sinks();
-        sinks.push_back(capture);
+        const ScopedLogCapture capture;
         EXPECT_NO_THROW(run());
         solver->scale = 0;
         EXPECT_THROW(run(),std::invalid_argument);
@@ -554,9 +577,8 @@ namespace geolio::test {
         frames[0] = 2;
         EXPECT_THROW(run(),std::runtime_error);
         EXPECT_THROW(geolio::SCOFCubeCover(mesh,out),std::logic_error);
-        sinks.pop_back();
 
-        const auto entries = capture->last_formatted();
+        const auto entries = capture.messages();
         ASSERT_EQ(entries.size(),3u);
         EXPECT_TRUE(entries[0].starts_with("error Invalid frame count or scale"));
         EXPECT_TRUE(entries[1].starts_with("error Nonfinite CubeCover target"));

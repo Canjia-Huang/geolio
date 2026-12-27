@@ -13,6 +13,10 @@
 
 namespace geolio::LOG {
     namespace detail {
+        std::shared_ptr<spdlog::logger> LibraryDefaultLogger() {
+            return spdlog::default_logger();
+        }
+
         namespace {
             /**
              * @brief The levels that a SPDLOG_LEVEL specification asks for.

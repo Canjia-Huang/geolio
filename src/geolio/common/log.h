@@ -24,6 +24,13 @@
 namespace geolio::LOG {
     namespace detail {
         /**
+         * @brief Returns the current default logger used inside the Geolio library.
+         * @details Keep this out of line because header-only spdlog can have
+         * separate registries in a shared library and its caller.
+         */
+        [[nodiscard]] std::shared_ptr<spdlog::logger> LibraryDefaultLogger();
+
+        /**
          * @brief Captures the file name, function name and line number of a
          *        log call site, captured at compile time via compiler builtins.
          */
