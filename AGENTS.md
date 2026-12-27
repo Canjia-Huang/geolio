@@ -129,5 +129,7 @@ Follow the surrounding module's formatting and preserve existing caller contract
 - Add focused tests for mathematical invariants, invalid inputs and output formats.
   Run the affected module's tests and report the configurations actually verified.
   Document non-obvious CMake ordering dependencies next to the relevant statements.
-- When asked to commit, use a scoped subject and a concise body recording the
+- After completing and verifying each requested change, automatically commit
+  only the relevant files locally. Do not push unless explicitly requested.
+  Use a scoped subject and a concise body recording the
   rationale, important implementation decisions and verification results.
