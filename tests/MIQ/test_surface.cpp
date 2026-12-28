@@ -114,9 +114,7 @@ namespace geolio::test
         const double axes[] = {1, 0, 0, 1, 0, 0};
         solver.initialize_cross_field(1, axes);
         solver.scale = 2.25 * std::sqrt(2.0);
-        solver.DoRound = false;
-        solver.SingularityRound = false;
-        ASSERT_FALSE(solver.mode.has_value());
+        ASSERT_EQ(solver.mode, geolio::MixedIntegerQuadrangulation::Mode::IntegerGridMap);
 
         // The unit square has diagonal sqrt(2). The unconstrained minimizer is
         // (2.25 y, -2.25 x), and the nearest integer side length is two.
@@ -163,6 +161,31 @@ namespace geolio::test
         }
     }
 
+    TEST(MIQModes, ExplicitRoundingInSeamlessMode) {
+        Eigen::MatrixXd vertices(3, 3);
+        vertices << 0, 0, 0, 1, 0, 0, 0, 1, 0;
+        Eigen::MatrixXi faces(1, 3);
+        faces << 0, 1, 2;
+        GEO::Mesh mesh;
+        build_mesh(mesh, vertices, faces);
+        GEO::Attribute<double> uv;
+        uv.create_vector_attribute(mesh.facet_corners.attributes(), "uv", 2);
+        geolio::MixedIntegerQuadrangulation solver(mesh, uv);
+        solver.mode = geolio::MixedIntegerQuadrangulation::Mode::Seamless;
+        solver.scale = 2.25 * std::sqrt(2.0);
+        solver.direct_rounding = true;
+        solver.round_vertices = {1, GEO::NO_VERTEX};
+        const double direction[] = {1, 0, 0};
+        solver.initialize_cross_field(1, direction);
+        solver.compute();
+
+        // With the right angle pinned, the two legs decouple. Only the
+        // requested endpoint rounds from -2.25 to -2. Ignore the sentinel.
+        Eigen::MatrixXd expected(3, 2);
+        expected << 0, 0, 0, -2, 2.25, 0;
+        check_matrix(Eigen::Map<const Eigen::Matrix2Xd>(uv.data(), 2, uv.size()).transpose(), expected);
+    }
+
     TEST(MIQModes, TetrahedronSeamTranslationsAndSingularVertices) {
         // Quarter turns and seam locations are from the independent libigl
         // fixture documented in tests/data/miq_reference/README.md.
@@ -188,7 +211,7 @@ namespace geolio::test
         Eigen::Matrix<double, 6, 4> frames;
         frames << first.transpose(), second.transpose();
         solver.initialize_cross_field(2, frames.data());
-        solver.iter = 0;
+        solver.stiffening_iterations = 0;
         const auto position = [&](GEO::index_t face, GEO::index_t local) {
             return Eigen::Vector2d(Eigen::Map<const Eigen::Vector2d>(uv.data() + 2 * mesh.facets.corner(face, local)));
         };
@@ -340,9 +363,20 @@ namespace geolio::test
         EXPECT_THROW(solver.compute(), std::invalid_argument);
         EXPECT_EQ(uv[0], 17);
 
+        solver.hard_features = {{GEO::NO_FACET, 0}};
+        EXPECT_THROW(solver.initialize_cross_field(), std::invalid_argument);
+        solver.hard_features.clear();
+        solver.stiffening_iterations = -1;
+        EXPECT_THROW(solver.compute(), std::invalid_argument);
+        solver.stiffening_iterations = 5;
+        solver.local_iterations = -1;
+        EXPECT_THROW(solver.compute(), std::invalid_argument);
+        solver.local_iterations = 5;
+        EXPECT_EQ(uv[0], 17);
+
         // With the first vertex fixed and unit gradient scale, the combed
         // axes give u = y and v = -x on the entire reference triangle.
-        solver.hard_features.clear();
+        solver.mode = geolio::MixedIntegerQuadrangulation::Mode::GridAutomorphism;
         solver.scale = std::sqrt(2.0);
         solver.compute();
         for (GEO::index_t local = 0; local < 3; ++local) {

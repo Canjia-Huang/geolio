@@ -5,7 +5,7 @@
 #ifndef GEOLIO_MIQ_H
 #define GEOLIO_MIQ_H
 #include <Eigen/Core>
-#include <optional>
+#include <array>
 #include <vector>
 #include <geogram/mesh/mesh.h>
 
@@ -61,31 +61,6 @@ namespace geolio
             GEO::Attribute<double>& mesh_fc_uv);
 
         /**
-         * @brief Adds every open boundary edge of the mesh to `hard_features`.
-         *
-         * @details An open boundary is a natural cut for MIQ, so no seam constraint is
-         *          needed along it; but nothing constrains it either, and a free
-         *          boundary edge would only follow the Poisson energy, ending at
-         *          arbitrary real coordinates. Handing the boundary edges to MIQ as
-         *          hard features snaps each of them to an integer grid line: the
-         *          boundary becomes a staircase of grid lines and each boundary vertex
-         *          gets at least one integer coordinate, which is what quad extraction
-         *          needs to stop exactly at the border.
-         *
-         *          The edges added are the ones whose adjacent facet is
-         *          `GEO::NO_FACET`, encoded as `{facet, local edge}` pairs like any
-         *          other hard feature. The method only appends: it neither removes
-         *          duplicates (calling it twice, or listing the same edge in
-         *          `hard_features`, duplicates the constraint) nor touches
-         *          `hard_features` otherwise. Meshes without boundary are unaffected.
-         *
-         * @pre Facet adjacency must be connected.
-         * @note Call it before `compute()`. A cross field that was already
-         *       initialized is not recomputed from the new hard features.
-         */
-        void set_snap_boundary();
-
-        /**
          * @brief Sets the cross field, either from a given field or from nrosy.
          *
          * @details Fills `PD1_`/`PD2_` (one frame per facet) in one of two ways:
@@ -93,11 +68,11 @@ namespace geolio
          *          positive and @p crosses is not null; otherwise a smooth 4-RoSy field
          *          is computed with nrosy. In that case every hard feature becomes a
          *          hard constraint whose representative direction is the 3D direction
-         *          of the feature edge, so the field follows sharp features and the
-         *          boundary snapped by `set_snap_boundary()`. When `hard_features` is
-         *          empty, a single hard constraint on facet 0 is kept to fix the
-         *          global rotation of the field, which the energy leaves undetermined
-         *          (without it the system is singular and the solution arbitrary).
+         *          of the feature edge. UV boundary settings do not constrain N-RoSy.
+         *          When `hard_features` is empty, the first edge of facet 0 fixes
+         *          the global rotation of the field. To constrain only the field,
+         *          initialize it with the desired features and clear them before
+         *          calling `compute()`.
          *
          *          For a single vector per facet (and for the field computed by nrosy)
          *          `PD2_` is derived as the in-plane direction orthogonal to `PD1_`;
@@ -157,47 +132,35 @@ namespace geolio
             IntegerGridMap    ///< Also snap boundary lines and interior singular vertices.
         };
 
-        /// Unset by default to preserve DoRound and SingularityRound for existing callers.
-        /// An explicit mode overrides both switches. Changing modes reuses the field
-        /// and never appends boundary edges to hard_features.
-        std::optional<Mode> mode;
+        /// Default to integer seam translations, boundary lines and singular vertices.
+        /// Changing modes reuses the field and never appends edges to hard_features.
+        Mode mode = Mode::IntegerGridMap;
+
+        /// Positive gradient multiplier divided by the mesh bounding-box diagonal.
+        double scale = 30.0;
 
         /// Keep one UV coordinate constant per boundary edge, possibly fractional.
-        /// IntegerGridMap always enforces an integer constant. Unlike set_snap_boundary(),
-        /// this affects only the UV solve, leaving the N-RoSy constraints unchanged.
+        /// IntegerGridMap always enforces an integer constant. This affects only UVs.
         bool align_boundary = false;
 
-        /// Snap both coordinates of interior singular vertices in explicit modes.
-        /// IntegerGridMap always does so.
+        /// Snap both coordinates of interior singular vertices. Always on in IntegerGridMap.
         bool align_singular_vertices = false;
 
-        /// Global gradient scale controlling the resulting quad resolution: larger
-        /// values mean finer quads (the gradient is divided by the mesh's bounding-box
-        /// diagonal by the backend).
-        double scale = 30.0;
-        /// Compatibility setting. The original implementation caps each
-        /// stiffening increment at 5 regardless of this value.
-        double stiffness = 5.0;
-        /// Whether all integer variables are rounded greedily at once: faster, lower
-        /// quality than the local rounding controlled by local_iter.
-        bool direct_round = false;
-        /// Number of stiffness iterations (0 disables the stiffening stages).
-        int iter = 5;
-        /// Number of local iterations of the mixed-integer rounding.
-        int local_iter = 5;
-        /// Without an explicit mode, round translations and round_vertices.
-        bool DoRound = true;
-        /// Without an explicit mode, snap interior singular vertices.
-        bool SingularityRound = true;
-        /// Indices of additional mesh vertices whose UV position is snapped to integer
-        /// coordinates in all explicit modes, including Seamless.
-        std::vector<int> round_vertices = std::vector<int>();
-        /// Hard features to snap to integer grid lines in every mode, as (facet, local edge) pairs:
-        /// entry `{f, lv}` denotes the edge from corner `lv` to corner `(lv + 1) % 3` of
-        /// facet `f`. Used both as MIQ hard constraints and as alignment constraints of
-        /// the cross field computed by `initialize_cross_field`. Entries must have
-        /// exactly two values.
-        std::vector<std::vector<int>> hard_features = std::vector<std::vector<int>>();
+        /// Maximum solve passes including the initial solve. Both 0 and 1 skip
+        /// stiffening. Stop early if no inverted triangles remain.
+        int stiffening_iterations = 5;
+        /// Nonnegative number of local iterations for CoMISo rounding.
+        int local_iterations = 5;
+        /// Round integer variables simultaneously instead of using multiple rounding.
+        bool direct_rounding = false;
+
+        /// Snap the specified vertices to integer UVs in every mode. Out-of-range
+        /// indices are ignored with a warning. Isolated vertices are invalid.
+        std::vector<GEO::index_t> round_vertices;
+        /// Pairs of facet and local edge indices. Each edge starts at its local
+        /// corner and ends at the next corner. Snap it to an integer line in every
+        /// mode and use its direction when computing a new N-RoSy field.
+        std::vector<std::array<GEO::index_t, 2>> hard_features;
 
         /**
          * @brief Returns the cross field this object holds.

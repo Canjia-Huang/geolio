@@ -120,7 +120,7 @@ namespace geolio::miq
             /// Add seam, gauge and feature equations to the augmented CoMISo matrix.
             void constrain(gmm::row_matrix<gmm::wsvector<double>>& constraints) const;
             /// Return the first incident cut copy in original corner order.
-            int first_copy(int vertex) const;
+            int first_copy(GEO::index_t vertex) const;
             /// Measure the signed singular value distortion of one triangle.
             double distortion(int face, const Eigen::MatrixXd& uv) const;
             /// Increase weights using the dual Laplacian if inversions remain.
@@ -272,8 +272,8 @@ namespace geolio::miq
             }
         }
 
-        int Problem::first_copy(int v) const {
-            if (v < 0 || v >= first_cut_vertex.size() || first_cut_vertex(v) < 0) {
+        int Problem::first_copy(GEO::index_t v) const {
+            if (v >= mesh.vertices.nb() || first_cut_vertex(v) < 0) {
                 LOG::Fail(std::invalid_argument("MIQ constraint requires a vertex incident to a triangle"));
             }
             return first_cut_vertex(v);
@@ -316,17 +316,12 @@ namespace geolio::miq
 
         void Problem::prepare_constraints() {
             const bool grid_map = settings.mode == MixedIntegerQuadrangulation::Mode::IntegerGridMap;
-            const bool snap_singular = grid_map ||
-                (settings.mode ? settings.align_singular_vertices : settings.SingularityRound);
-            const bool integer_shifts = settings.mode
-                ? settings.mode != MixedIntegerQuadrangulation::Mode::Seamless
-                : settings.DoRound;
-            prepare_vertices(snap_singular);
+            prepare_vertices(grid_map || settings.align_singular_vertices);
             prepare_edges(grid_map);
             if (8ULL * seams.size() + 2ULL * equal_coordinates.size() + 2 > std::numeric_limits<int>::max()) {
                 LOG::Fail(std::overflow_error("MIQ constraints exceed signed solver index limits"));
             }
-            if (integer_shifts) {
+            if (settings.mode != MixedIntegerQuadrangulation::Mode::Seamless) {
                 for (int index = 2 * cut_count; index < 2 * (cut_count + translations); ++index) {
                     integer_variables.push_back(index);
                 }
@@ -370,14 +365,12 @@ namespace geolio::miq
             }
             fixed = 2 * first_copy(anchor == GEO::NO_VERTEX ? 0 : anchor);
 
-            if (settings.mode || settings.DoRound) {
-                for (const int vertex : settings.round_vertices) {
-                    if (vertex < 0 || vertex >= mesh.vertices.nb()) {
-                        LOG::WARN("Ignoring invalid MIQ rounding vertex {}", vertex);
-                        continue;
-                    }
-                    snap_vertex(vertex);
+            for (const auto vertex : settings.round_vertices) {
+                if (vertex >= mesh.vertices.nb()) {
+                    LOG::WARN("Ignoring invalid MIQ rounding vertex {}", vertex);
+                    continue;
                 }
+                snap_vertex(vertex);
             }
             if (all_copies) {
                 for (const auto face : mesh.facets) {
@@ -411,10 +404,10 @@ namespace geolio::miq
             };
             const bool align = grid_map || settings.align_boundary;
             std::vector<bool> explicit_edges(align ? mesh.facet_corners.nb() : 0, false);
-            for (const auto& feature : settings.hard_features) {
-                align_edge(feature[0], feature[1], true);
+            for (const auto& [face, local] : settings.hard_features) {
+                align_edge(face, local, true);
                 if (align) {
-                    explicit_edges[mesh.facets.corner(feature[0], feature[1])] = true;
+                    explicit_edges[mesh.facets.corner(face, local)] = true;
                 }
             }
             if (align) {
@@ -462,7 +455,7 @@ namespace geolio::miq
             const int size = 2 * (cut_count + translations);
             const int rows = static_cast<int>(2 * seams.size() + 2 + equal_coordinates.size());
             Eigen::MatrixXd uv(cut_count, 2);
-            for (int step = 0; step < std::max(1, settings.iter); ++step) {
+            for (int step = 0; step < std::max(1, settings.stiffening_iterations); ++step) {
                 // CoMISo eliminates constraints in place. Rebuild its working matrices each step.
                 gmm::col_matrix<gmm::wsvector<double>> matrix(size, size);
                 gmm::row_matrix<gmm::wsvector<double>> constraints(rows, size + 1);
@@ -474,8 +467,8 @@ namespace geolio::miq
                 }
                 constrain(constraints);
                 COMISO::ConstrainedSolver solver;
-                solver.misolver().set_local_iters(settings.local_iter);
-                solver.misolver().set_direct_rounding(settings.direct_round);
+                solver.misolver().set_local_iters(settings.local_iterations);
+                solver.misolver().set_direct_rounding(settings.direct_rounding);
                 solver.solve(constraints, matrix, solution, rhs, rounded, 0.0, false, false);
                 if (solution.size() != static_cast<std::size_t>(size) ||
                     !std::all_of(solution.begin(), solution.end(), [](double value) {
@@ -485,7 +478,7 @@ namespace geolio::miq
                 }
                 uv = Eigen::Map<const Eigen::Matrix<double, 2, Eigen::Dynamic>>(solution.data(), 2, cut_count)
                          .transpose();
-                if (step + 1 >= settings.iter || !stiffen(uv)) {
+                if (step + 1 >= settings.stiffening_iterations || !stiffen(uv)) {
                     break;
                 }
             }
@@ -553,6 +546,7 @@ namespace geolio::miq
         }
 
         bool Problem::stiffen(const Eigen::MatrixXd& cut_uv) {
+            constexpr double max_increment = 5.0;
             bool inverted = false;
             for (GEO::index_t face = 0; face < mesh.facets.nb() && !inverted; ++face) {
                 inverted = flipped(face, cut_uv);
@@ -572,7 +566,7 @@ namespace geolio::miq
                         laplacian += errors(face) - errors(neighbor);
                     }
                 }
-                weights(face) += std::min(std::abs(laplacian), 5.0);
+                weights(face) += std::min(std::abs(laplacian), max_increment);
             }
             return true;
         }
@@ -613,16 +607,6 @@ namespace geolio
         }
     }
 
-    void MixedIntegerQuadrangulation::set_snap_boundary() {
-        for (const auto& f : mesh_.facets) {
-            for (GEO::index_t lv = 0; lv < 3; ++lv) {
-                if (mesh_.facets.adjacent(f, lv) == GEO::NO_FACET) {
-                    hard_features.push_back({static_cast<int>(f), static_cast<int>(lv)});
-                }
-            }
-        }
-    }
-
     void MixedIntegerQuadrangulation::initialize_cross_field(
         const GEO::index_t vectors_nb_per_facet,
         const double* crosses
@@ -646,15 +630,17 @@ namespace geolio
         } else {
             validate_features();
             // Fix the global rotation on the first edge when no features constrain the field.
-            const std::size_t count = hard_features.empty() ? 1 : hard_features.size();
             NRosyField solver(mesh_);
-            for (std::size_t index = 0; index < count; ++index) {
-                const int face = hard_features.empty() ? 0 : hard_features[index][0];
-                const int local = hard_features.empty() ? 0 : hard_features[index][1];
-                solver.set_hard_constraint(
-                    face, triangle_field::corner(mesh_, face, (local + 1) % 3) -
-                              triangle_field::corner(mesh_, face, local)
-                );
+            const auto constrain = [&](GEO::index_t face, GEO::index_t local) {
+                const Eigen::RowVector3d edge =
+                    triangle_field::corner(mesh_, face, (local + 1) % 3) - triangle_field::corner(mesh_, face, local);
+                solver.set_hard_constraint(static_cast<int>(face), edge);
+            };
+            if (hard_features.empty()) {
+                constrain(0, 0);
+            }
+            for (const auto& [face, local] : hard_features) {
+                constrain(face, local);
             }
             first = solver.compute();
             second.resize(mesh_.facets.nb(), 3);
@@ -686,23 +672,22 @@ namespace geolio
     }
 
     void MixedIntegerQuadrangulation::validate_features() const {
-        for (const auto& feature : hard_features) {
-            if (feature.size() != 2 || feature[0] < 0 || feature[0] >= mesh_.facets.nb() || feature[1] < 0 ||
-                feature[1] >= 3) {
+        for (const auto& [face, local] : hard_features) {
+            if (face >= mesh_.facets.nb() || local >= 3) {
                 LOG::Fail(std::invalid_argument("MIQ hard feature must identify a triangle and local edge"));
             }
         }
     }
 
     void MixedIntegerQuadrangulation::compute() {
-        if (mode && mode != Mode::Seamless && mode != Mode::GridAutomorphism && mode != Mode::IntegerGridMap) {
+        if (mode != Mode::Seamless && mode != Mode::GridAutomorphism && mode != Mode::IntegerGridMap) {
             LOG::Fail(std::invalid_argument("Invalid MIQ mode"));
         }
         if (!mesh_fc_uv_.is_bound() || mesh_fc_uv_.dimension() != 2 ||
             mesh_fc_uv_.size() != mesh_.facet_corners.nb() || !(scale > 0) ||
             !std::isfinite(scale / diagonal_) || !(scale / diagonal_ > 0) ||
-            !std::isfinite(stiffness) || stiffness < 0 || iter < 0 || local_iter < 0) {
-            LOG::Fail(std::invalid_argument("Invalid MIQ output binding, scale, stiffness or iteration count"));
+            stiffening_iterations < 0 || local_iterations < 0) {
+            LOG::Fail(std::invalid_argument("Invalid MIQ output binding, scale or iteration count"));
         }
         if (PD1_.rows() != mesh_.facets.nb()) {
             initialize_cross_field();
