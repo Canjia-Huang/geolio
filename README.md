@@ -16,7 +16,6 @@ Geolio is a C++20 library for mesh processing.
 
 - [Geogram](https://github.com/BrunoLevy/geogram) — install Geogram or point `GEOGRAM_DIR` to its source tree (environment variable or `-DGEOGRAM_DIR=...`).
 - [Eigen3](https://eigen.tuxfamily.org) — located via `find_package(Eigen3)`. If needed, set `-DEigen3_DIR=...` to the directory containing `Eigen3Config.cmake`.
-- BLAS — required on Linux for CoMISo (`libblas-dev` on Ubuntu). macOS uses Accelerate. Windows needs no BLAS package.
 
 ## Building
 
@@ -32,7 +31,7 @@ cmake --build build --config Release --parallel
 | Option | Default | Description |
 | --- | --- | --- |
 | `GEOLIO_BUILD_TESTS` | `ON` (standalone only) | Build tests |
-| `GEOLIO_ENABLE_COMISO` | `ON` | Fetch CoMISo and build N-RoSy and MIQ |
+| `GEOLIO_ENABLE_COMISO` | `ON` | Fetch CoMISo and build N-RoSy and MIQ. On Linux, CoMISo requires BLAS (`libblas-dev` on Ubuntu). macOS uses Accelerate. Windows needs no BLAS package. |
 | `GEOLIO_ENABLE_LBFGS_LITE` | `OFF` | Fetch and enable LBFGS-Lite |
 
 ## Using Geolio as a submodule
