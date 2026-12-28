@@ -7,7 +7,9 @@
 #include <geolio/geobox/application/base_application.h>
 #include <geolio/geobox/object/mesh_object.h>
 #include <geolio/common/log.h>
-#include <geolio/MIQ/miq.h>
+#include <geolio/MIQ/optimized_miq.h>
+#include <memory>
+#include <sstream>
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -18,8 +20,11 @@ namespace geolio::geobox
     class MixedIntegerQuadratulationApplication : public BaseApplication {
     public:
         explicit MixedIntegerQuadratulationApplication(ApplicationObjects& objects)
-            : BaseApplication("Mixed Integer Quadrangulation", objects)
-        {
+            : MixedIntegerQuadratulationApplication(objects, "Mixed Integer Quadrangulation") {}
+
+    protected:
+        MixedIntegerQuadratulationApplication(ApplicationObjects& objects, const char* title)
+            : BaseApplication(title, objects) {
             menu_tooltip_ = "Compute a quad-aligned UV parameterization of a triangle mesh.";
             references_ = {
                 {"Mixed-Integer Quadrangulation\n"
@@ -34,7 +39,17 @@ namespace geolio::geobox
                               "The three constraint modes adapt Fig. 2 of Brückler et al. to surface UVs.";
         }
 
-    protected:
+        /// Add variant-specific controls after common constraints.
+        virtual void draw_options() {}
+
+        /// Construct exactly one solver on the staged output.
+        virtual std::unique_ptr<MixedIntegerQuadrangulation> make_solver(
+            const GEO::Mesh& mesh,
+            GEO::Attribute<double>& uv
+            ) const {
+            return std::make_unique<MixedIntegerQuadrangulation>(mesh, uv);
+        }
+
         [[nodiscard]] static bool accepts(const GEO::Mesh& mesh) {
             const auto dimension = mesh.vertices.dimension();
             return (dimension == 2 || dimension == 3) && mesh.facets.nb() && mesh.facets.are_simplices();
@@ -56,6 +71,7 @@ namespace geolio::geobox
             if (draw_mesh_selector(selected_mesh_object_, accepts)) {
                 selected_directional_object_.reset();
                 message_.clear();
+                quality_.clear();
             }
             const auto source = selected_mesh_object_.lock();
             if (!source)
@@ -63,7 +79,10 @@ namespace geolio::geobox
 
             if (draw_directional_selector(selected_directional_object_, [&](const DirectionalObject& field) {
                 return compatible(source->mesh(), field);
-            })) message_.clear();
+            })) {
+                message_.clear();
+                quality_.clear();
+            }
             if (selected_directional_object_.expired())
                 return;
 
@@ -88,17 +107,22 @@ namespace geolio::geobox
                     ImGui::SetTooltip("Snap both UV coordinates of interior singular vertices to integers.");
                 }
             }
+            draw_options();
             ImGui::Separator();
             if (ImGui::Button("Perform", ImVec2(-1.0f, 0.0f)))
                 perform(*source);
             if (!message_.empty())
                 ImGui::TextWrapped("%s", message_.c_str());
+            if (!quality_.empty()) {
+                ImGui::TextWrapped("%s", quality_.c_str());
+            }
         }
 
         /// Require a live attachment even on direct calls. Stage UVs separately so errors
         /// leave the existing UVs, connectivity and painting mode unchanged.
         void perform(MeshObject& source) {
             message_.clear();
+            quality_.clear();
             const auto field = selected_directional_object_.lock();
             if (!accepts(source.mesh()) || !field || !compatible(source.mesh(), *field)) {
                 message_ = "Select a cross field on this mesh's triangles.";
@@ -138,14 +162,20 @@ namespace geolio::geobox
                 scratch.resize(mesh.facet_corners.nb());
                 GEO::Attribute<double> uv;
                 uv.create_vector_attribute(scratch, name, 2);
-                MixedIntegerQuadrangulation miq(mesh, uv);
-                miq.scale = scale_;
-                miq.mode = static_cast<MixedIntegerQuadrangulation::Mode>(mode_);
-                miq.align_boundary = align_boundary_;
-                miq.align_singular_vertices = align_singular_vertices_;
-                miq.initialize_cross_field(count, field->frames());
-                miq.compute();
+                const auto miq = make_solver(mesh, uv);
+                miq->scale = scale_;
+                miq->mode = static_cast<MixedIntegerQuadrangulation::Mode>(mode_);
+                miq->align_boundary = align_boundary_;
+                miq->align_singular_vertices = align_singular_vertices_;
+                miq->initialize_cross_field(count, field->frames());
+                miq->compute();
 
+                const auto quality = miq->quality();
+                std::ostringstream summary;
+                summary << "Last solve — flipped " << quality.flipped << ", flat " << quality.flat
+                        << ", min det J " << quality.min_determinant
+                        << ", RMS stretch error " << quality.rms_distortion
+                        << ", max stretch error " << quality.max_distortion;
                 const auto size = std::size_t{2} * uv.size();
                 if (!std::all_of(uv.data(), uv.data() + size, [](double v) { return std::isfinite(v); }))
                     LOG::Fail(std::runtime_error("MIQ returned nonfinite texture coordinates."));
@@ -157,6 +187,7 @@ namespace geolio::geobox
                 std::copy_n(uv.data(), size, output.data());
                 source.mesh_changed();
                 source.set_painting_mode(PaintingMode::TEXTURE);
+                quality_ = summary.str();
             } catch (const std::exception& error) {
                 message_ = error.what();
             }
@@ -164,12 +195,45 @@ namespace geolio::geobox
 
         std::weak_ptr<MeshObject> selected_mesh_object_;
         std::weak_ptr<DirectionalObject> selected_directional_object_;
-        std::string message_;
+        std::string message_, quality_;
         float scale_ = 30.0f;
         // Preserve the panel's previous default of snapping boundaries and singularities.
         int mode_ = static_cast<int>(MixedIntegerQuadrangulation::Mode::IntegerGridMap);
         bool align_boundary_ = false;
         bool align_singular_vertices_ = false;
+    };
+
+    /// Surface MIQ with pre-rounding nonlinear repair and corner handling.
+    class OptimizedMIQApplication : public MixedIntegerQuadratulationApplication {
+    public:
+        explicit OptimizedMIQApplication(ApplicationObjects& objects)
+            : MixedIntegerQuadratulationApplication(objects, "Optimized MIQ") {
+            menu_tooltip_ = "Reduce UV distortion and repair collapsed or flipped triangles.";
+            references_.push_back({
+                "Locally Meshable Frame Fields\nHeng Liu and David Bommes. ACM TOG 42(4), Article 112, 2023.",
+                "DOI 10.1145/3592457", "https://doi.org/10.1145/3592457"});
+            reference_note_ += " This surface adaptation adjusts boundary corners and uses symmetric "
+                               "Dirichlet optimization before integer fitting. Rounding can introduce defects.";
+        }
+
+    protected:
+        void draw_options() override {
+            ImGui::InputInt("Repair iterations", &repair_iterations_);
+            ImGui::InputDouble("Distortion weight", &distortion_weight_);
+        }
+
+        std::unique_ptr<MixedIntegerQuadrangulation> make_solver(
+            const GEO::Mesh& mesh,
+            GEO::Attribute<double>& uv
+            ) const override {
+            auto solver = std::make_unique<OptimizedMIQ>(mesh, uv);
+            solver->repair_iterations = repair_iterations_;
+            solver->distortion_weight = distortion_weight_;
+            return solver;
+        }
+
+        int repair_iterations_ = 30;
+        double distortion_weight_ = 0.1;
     };
 }
 

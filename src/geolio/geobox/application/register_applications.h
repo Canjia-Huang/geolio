@@ -84,6 +84,7 @@ namespace geolio::geobox
         geolio_register_BaseApplication_creator(MotorcycleComplexApplication,            "mesh");
 #ifdef GEOLIO_ENABLE_MIQ
         geolio_register_BaseApplication_creator(MixedIntegerQuadratulationApplication,   "parametrization");
+        geolio_register_BaseApplication_creator(OptimizedMIQApplication,                "parametrization");
 #endif
         geolio_register_BaseApplication_creator(CubeCoverApplication,                   "parametrization");
         geolio_register_BaseApplication_creator(AlgoHexCubeCoverApplication,            "parametrization");

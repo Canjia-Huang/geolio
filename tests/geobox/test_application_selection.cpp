@@ -318,6 +318,61 @@ namespace geolio::test
         }
     }
 
+    TEST_F(ApplicationSelectionTest, OptimizedMIQControlsAndQuality) {
+        struct Panel : geobox::OptimizedMIQApplication {
+            using OptimizedMIQApplication::OptimizedMIQApplication;
+            using OptimizedMIQApplication::distortion_weight_;
+            using OptimizedMIQApplication::draw_window_contents;
+            using OptimizedMIQApplication::message_;
+            using OptimizedMIQApplication::mode_;
+            using OptimizedMIQApplication::perform;
+            using OptimizedMIQApplication::quality_;
+            using OptimizedMIQApplication::repair_iterations_;
+        };
+        GEO::Mesh mesh;
+        make_triangle_mesh(mesh);
+        mesh.facets.connect();
+        const auto source = make_object("triangle", mesh);
+        const auto field = std::make_shared<geobox::DirectionalObject>(
+            "axes", "", 2, std::vector<double>{2, 0, 0, 0, 0.5, 0});
+        ASSERT_TRUE(field->attach_to(source, GEO::MESH_FACETS));
+        geobox::ApplicationObjects scene{source, field};
+        Panel panel(scene);
+        panel.mode_ = static_cast<int>(geolio::MixedIntegerQuadrangulation::Mode::Seamless);
+        const auto draw = [&] {
+            testing::internal::CaptureStdout();
+            frame([&] {
+                ImGui::LogToTTY();
+                panel.draw_window_contents();
+                ImGui::LogFinish();
+                return true;
+            });
+            return testing::internal::GetCapturedStdout();
+        };
+        const auto controls = draw();
+        EXPECT_NE(controls.find("Repair iterations"), std::string::npos);
+        EXPECT_NE(controls.find("Distortion weight"), std::string::npos);
+        EXPECT_EQ(panel.repair_iterations_, 30);
+        EXPECT_DOUBLE_EQ(panel.distortion_weight_, 0.1);
+        panel.repair_iterations_ = 0;
+        panel.perform(*source);
+        ASSERT_TRUE(panel.message_.empty()) << panel.message_;
+        GEO::Attribute<double> uv(source->mesh().facet_corners.attributes(), "tex_coord");
+        const double before = std::hypot(uv[2], uv[3]);
+        panel.repair_iterations_ = 30;
+        panel.perform(*source);
+        ASSERT_TRUE(panel.message_.empty()) << panel.message_;
+        EXPECT_LT(std::hypot(uv[2], uv[3]), before);
+        EXPECT_NE(draw().find("RMS stretch error"), std::string::npos);
+        EXPECT_EQ(source->painting_mode(), geobox::PaintingMode::TEXTURE);
+        const std::vector<double> saved(uv.data(), uv.data() + 6);
+        panel.distortion_weight_ = -1;
+        panel.perform(*source);
+        EXPECT_FALSE(panel.message_.empty());
+        EXPECT_TRUE(panel.quality_.empty());
+        EXPECT_TRUE(std::equal(saved.begin(), saved.end(), uv.data()));
+    }
+
     TEST_F(ApplicationSelectionTest, MIQSingularVertexAlignment) {
         // The first-edge field on the tetrahedron in tests/data/miq_reference
         // has four singular vertices. One of them has three cut copies.
@@ -391,6 +446,8 @@ namespace geolio::test
         check(algohex, "Practical 3D Frame Field Generation", "10.1145/2980179.2982408");
 #ifdef GEOLIO_ENABLE_MIQ
         ReferencePanel<geobox::MixedIntegerQuadratulationApplication> miq(scene);
+        ReferencePanel<geobox::OptimizedMIQApplication> optimized(scene);
+        check(optimized, "Locally Meshable Frame Fields", "10.1145/3592457");
         check(miq, "Mixed-Integer Quadrangulation", "10.1145/1531326.1531383");
         check(miq, "Volume Parametrization Quantization", "10.1145/3528223.3530123");
 #endif

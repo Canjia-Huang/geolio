@@ -222,11 +222,13 @@ namespace geolio::test
         std::set<std::string> expected{"CubeCover", "AlgoHex CubeCover", "Extract Integer Grid"};
 #ifdef GEOLIO_ENABLE_MIQ
         expected.insert("Mixed Integer Quadrangulation");
+        expected.insert("Optimized MIQ");
 #endif
         for (const auto& entry : geobox::BaseApplicationRegistry::instance().entries()) {
             const auto name = entry.creator(entry.menu_path, scene)->application_name();
             if (name == "CubeCover" || name == "AlgoHex CubeCover" ||
-                name == "Extract Integer Grid" || name == "Mixed Integer Quadrangulation") {
+                name == "Extract Integer Grid" || name == "Mixed Integer Quadrangulation" ||
+                name == "Optimized MIQ") {
                 EXPECT_EQ(entry.menu_path, std::vector<std::string>{"parametrization"}) << name;
                 EXPECT_EQ(expected.erase(name), 1u) << name;
             }
