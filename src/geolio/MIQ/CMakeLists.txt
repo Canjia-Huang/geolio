@@ -1,9 +1,6 @@
-# MIQ is built exactly when GEOLIO_ENABLE_COMISO is ON: CoMISo is its solver
-# backend and libigl is required alongside it.  There is no separate MIQ option.
-if(NOT GEOLIO_ENABLE_COMISO)
-    return()
-endif()
+# Matching uses only the Geogram facet adjacency, even without CoMISo.
+geolio_add_module(CrossFieldMatching SOURCES cross_field_matching.cpp DEPENDS common)
 
-# CoMISo, libigl and their feature macros are provided by Geolio::third_party
-# (see third_party/CMakeLists.txt), which geolio_add_module() links publicly.
-geolio_add_module(MIQ)
+if(GEOLIO_ENABLE_COMISO)
+    geolio_add_module(MIQ SOURCES miq.cpp optimized_miq.cpp DEPENDS NRosy CrossFieldMatching)
+endif()

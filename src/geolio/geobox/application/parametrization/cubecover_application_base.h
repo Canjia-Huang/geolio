@@ -17,8 +17,10 @@ namespace geolio::geobox
             const std::string& title,
             ApplicationObjects& objects,
             const std::string& attribute,
-            CubeCover::Mode mode
-            ) : BaseApplication(title, objects), attribute_(attribute), mode_(static_cast<int>(mode)) {
+            CubeCover::Mode mode,
+            const std::string& grid_title
+            ) : BaseApplication(title, objects), attribute_(attribute), grid_title_(grid_title),
+                mode_(static_cast<int>(mode)) {
             menu_tooltip_ = "Compute grid-aligned UVW coordinates on a tetrahedral mesh.";
             references_ = {
                 {"CubeCover – Parameterization of 3D Volumes\nM. Nieser, U. Reitebuch and K. Polthier. "
@@ -102,7 +104,7 @@ namespace geolio::geobox
             const std::string& source_name
             ) const {
             return make_integer_grid_preview(
-                mesh, uvw, result_name(application_name_ + " Grid", source_name), include_cut_faces_);
+                mesh, uvw, result_name(grid_title_, source_name), include_cut_faces_);
         }
 
         /// Publish UVW to the source and add a separate visible wireframe to the scene.
@@ -174,6 +176,7 @@ namespace geolio::geobox
         std::string message_;
         double scale_ = 1.;
         const std::string attribute_;
+        const std::string grid_title_;
         int mode_;
         bool align_boundary_ = false;
         bool align_singular_edges_ = false;

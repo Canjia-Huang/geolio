@@ -29,7 +29,7 @@ target_include_directories(${CURRENT_LIB_NAME}
 ########################################################################################################################
 # Modules are added in dependency order: a module's DEPENDS in geolio_add_module()
 # must name modules added before it.  Each module's own CMakeLists.txt decides
-# whether it is built (currently only MIQ, gated by GEOLIO_ENABLE_COMISO); a
+# whether it is built (currently NRosy and MIQ, gated by GEOLIO_ENABLE_COMISO); a
 # disabled module simply does not register a target.
 add_subdirectory(common)
 add_subdirectory(directional)
@@ -46,7 +46,7 @@ add_subdirectory(geobox) # Must follow io, directional, LpCVT, motorcycle, local
 
 # Link every enabled module into the shared library.  PUBLIC keeps the modules'
 # usage requirements (include directories, feature macros, public third-party
-# targets such as libigl) visible to consumers of Geolio::geolio, as before.
+# targets) visible to consumers of Geolio::geolio, as before.
 get_property(geolio_module_targets GLOBAL PROPERTY GEOLIO_MODULE_TARGETS)
 target_link_libraries(${CURRENT_LIB_NAME}
         PUBLIC

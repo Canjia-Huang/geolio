@@ -7,7 +7,8 @@ namespace geolio::geobox
     class CubeCoverApplication : public CubeCoverApplicationBase {
     public:
         explicit CubeCoverApplication(ApplicationObjects& objects)
-            : CubeCoverApplicationBase("CubeCover", objects, "cubecover_uvw", CubeCover::Mode::IntegerGridMap) {
+            : CubeCoverApplicationBase(
+                "CubeCover", objects, "cubecover_uvw", CubeCover::Mode::IntegerGridMap, "CubeCover Grid") {
             reference_note_ = "Fits UVW gradients using CubeCover equations (8)–(10). "
                               "Requires three axes per tetrahedron. Integer rounding may invert cells.";
         }

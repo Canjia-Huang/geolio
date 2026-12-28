@@ -42,6 +42,7 @@ namespace geolio::test
                 mesh.cells.connect();
                 mesh.cells.compute_borders();
                 mesh.cells.clear();
+                mesh.facets.connect();
             }
             return std::make_shared<geobox::MeshObject>("sample", "", mesh);
         }
@@ -218,14 +219,16 @@ namespace geolio::test
     TEST(FrameFieldApplications, ParametrizationMenu) {
         geobox::register_additional_Applications();
         geobox::ApplicationObjects scene;
-        std::set<std::string> expected{"CubeCover", "AlgoHex CubeCover", "Extract Integer Grid"};
+        std::set<std::string> expected{"CubeCover", "CubeCover (AlgoHex)", "Extract Integer Grid"};
 #ifdef GEOLIO_ENABLE_MIQ
-        expected.insert("Mixed Integer Quadrangulation");
+        expected.insert("Mixed integer quadrangulation");
+        expected.insert("Mixed integer quadrangulation (optimized)");
 #endif
         for (const auto& entry : geobox::BaseApplicationRegistry::instance().entries()) {
             const auto name = entry.creator(entry.menu_path, scene)->application_name();
-            if (name == "CubeCover" || name == "AlgoHex CubeCover" ||
-                name == "Extract Integer Grid" || name == "Mixed Integer Quadrangulation") {
+            if (name == "CubeCover" || name == "CubeCover (AlgoHex)" ||
+                name == "Extract Integer Grid" || name == "Mixed integer quadrangulation" ||
+                name == "Mixed integer quadrangulation (optimized)") {
                 EXPECT_EQ(entry.menu_path, std::vector<std::string>{"parametrization"}) << name;
                 EXPECT_EQ(expected.erase(name), 1u) << name;
             }
@@ -236,6 +239,7 @@ namespace geolio::test
     template <class Panel>
     void check_cover(
         const char* attribute,
+        const char* expected_grid_name,
         CubeCover::Mode default_mode
         ) {
         geobox::ApplicationObjects scene;
@@ -276,7 +280,7 @@ namespace geolio::test
         ASSERT_EQ(scene.size(), 4u);
         const auto grid = std::dynamic_pointer_cast<geobox::MeshObject>(scene.back());
         ASSERT_TRUE(grid);
-        EXPECT_EQ(grid->name(), panel.application_name() + " Grid (sample)");
+        EXPECT_EQ(grid->name(), expected_grid_name);
         EXPECT_TRUE(grid->visible());
         EXPECT_FALSE(source->visible());
         EXPECT_FALSE(field->visible());
@@ -310,7 +314,7 @@ namespace geolio::test
     }
 
     TEST(FrameFieldApplications, CubeCoverSuppliedFrames) {
-        check_cover<CubeCoverPanel>("cubecover_uvw", CubeCover::Mode::IntegerGridMap);
+        check_cover<CubeCoverPanel>("cubecover_uvw", "CubeCover Grid (sample)", CubeCover::Mode::IntegerGridMap);
     }
 
     TEST(FrameFieldApplications, AlgoHexDefaultsToIntegerGridOnUnitCube) {
@@ -340,7 +344,8 @@ namespace geolio::test
     }
 
     TEST(FrameFieldApplications, AlgoHexCubeCoverSuppliedFrames) {
-        check_cover<AlgoHexCoverPanel>("algohex_uvw", CubeCover::Mode::IntegerGridMap);
+        check_cover<AlgoHexCoverPanel>(
+            "algohex_uvw", "AlgoHex CubeCover Grid (sample)", CubeCover::Mode::IntegerGridMap);
     }
 
     TEST(FrameFieldApplications, SingularitiesUseAttachedFieldsAndDisplayIndices) {
@@ -471,6 +476,53 @@ namespace geolio::test
         for (const auto v : {1u, 5u, 6u, 7u}) EXPECT_EQ(singular[v], 0u);
     }
 
+#ifdef GEOLIO_ENABLE_COMISO
+    /// Expose the controls used by the headless panel and the failure path.
+    struct NRosyPanel : geobox::NRosyFieldApplication {
+        using NRosyFieldApplication::NRosyFieldApplication;
+        using NRosyFieldApplication::draw_window_contents;
+        using NRosyFieldApplication::perform;
+        using NRosyFieldApplication::slider_width_;
+        using NRosyFieldApplication::degree_;
+        using NRosyFieldApplication::angle_degrees_;
+        using NRosyFieldApplication::use_ldlt_;
+        using NRosyFieldApplication::error_;
+    };
+
+    TEST(FrameFieldApplications, NRosyAttachesToOriginalFacetsAndPreservesFailures) {
+        const auto source = make_frame_source(true);
+        auto& mesh = source->mesh();
+        mesh.vertices.set_single_precision();
+        geobox::ApplicationObjects scene{source};
+        NRosyPanel panel(scene);
+        panel.perform(make_frame_source());
+        EXPECT_EQ(scene.size(), 1u);
+        panel.degree_ = 0;
+        panel.perform(source);
+        EXPECT_FALSE(panel.error_.empty());
+        EXPECT_EQ(scene.size(), 1u);
+        panel.degree_ = 6;
+        panel.angle_degrees_ = 30;
+        panel.use_ldlt_ = true;
+        panel.perform(source);
+        ASSERT_EQ(scene.size(), 2u) << panel.error_;
+        EXPECT_TRUE(mesh.vertices.single_precision());
+        const auto field = std::dynamic_pointer_cast<geobox::DirectionalObject>(scene.back());
+        ASSERT_TRUE(field);
+        EXPECT_EQ(field->mesh_object().lock(), source);
+        EXPECT_EQ(field->subelements(), GEO::MESH_FACETS);
+        ASSERT_EQ(field->nb_frames(), mesh.facets.nb());
+        ASSERT_EQ(field->vectors_nb_per_element(), 6u);
+        for (const auto face : mesh.facets) {
+            const Eigen::Map<const Eigen::Matrix<double, 3, 6>> axes(field->frames() + 18 * face);
+            for (int axis = 0; axis < 6; ++axis) {
+                EXPECT_NEAR(axes.col(axis).norm(), 1.0, 1e-12);
+                EXPECT_NEAR(axes.col(axis).dot(axes.col((axis + 1) % 6)), 0.5, 1e-12);
+            }
+        }
+    }
+#endif
+
     TEST(FrameFieldApplications, RegisteredInDirectionalMenu) {
         geobox::register_additional_Applications();
         geobox::ApplicationObjects scene;
@@ -479,6 +531,11 @@ namespace geolio::test
             if (entry.menu_path == std::vector<std::string>{"directional"})
                 names.insert(entry.creator(entry.menu_path, scene)->application_name());
         }
+#ifdef GEOLIO_ENABLE_COMISO
+        EXPECT_TRUE(names.contains("N-RoSy Field"));
+#else
+        EXPECT_FALSE(names.contains("N-RoSy Field"));
+#endif
         for (const auto* name : {"Geogram Frame Field", "Curvature Frame Field", "SH Frame Field", "AlgoHex SH Frame Field",
                                  "Field Singularities", "Streamline Tracing"})
             EXPECT_TRUE(names.contains(name)) << name;
@@ -568,6 +625,18 @@ namespace geolio::test
         EXPECT_EQ(source->mesh().cells.tet_adjacent(0,3),GEO::NO_CELL);
         click_perform(curvature);
         click_perform(algohex);
+#ifdef GEOLIO_ENABLE_COMISO
+        scene.push_back(make_frame_source(true));
+        NRosyPanel nrosy(scene);
+        click_perform(nrosy);
+        const auto cross = std::dynamic_pointer_cast<geobox::DirectionalObject>(scene.back());
+        if (cross) {
+            EXPECT_EQ(cross->vectors_nb_per_element(), 4u);
+            EXPECT_EQ(cross->subelements(), GEO::MESH_FACETS);
+        } else {
+            ADD_FAILURE() << nrosy.error_;
+        }
+#endif
         ImGui::DestroyContext();
     }
 

@@ -4,7 +4,7 @@
 //
 #ifdef GEOLIO_ENABLE_MIQ
 #include <gtest/gtest.h>
-#include <geolio/MIQ/miq.h>
+#include <geolio/MIQ/optimized_miq.h>
 #include <geogram/mesh/mesh_frame_field.h>
 #include "../utils.h"
 
@@ -40,12 +40,15 @@ namespace geolio::test
     protected:
         void SetUp() override {
             ASSERT_TRUE(mesh.load(std::string(TEST_DATA_PATH)+"three_holes.geogram"));
+            mesh.facets.connect();
             mesh_fc_uv.create_vector_attribute(mesh.facet_corners.attributes(), "tex_coord", 2);
         }
     };
 
     TEST_F(MIQExampleTest, nrosy) {
-        MixedIntegerQuadrangulation miq(mesh, mesh_fc_uv);
+        geolio::MixedIntegerQuadrangulation miq(mesh, mesh_fc_uv);
+        miq.mode = geolio::MixedIntegerQuadrangulation::Mode::GridAutomorphism;
+        miq.align_singular_vertices = true;
         miq.compute();
         save_results();
     }
@@ -54,7 +57,9 @@ namespace geolio::test
         GEO::FrameField cross_field;
         cross_field.create_from_surface_mesh(mesh, false);
 
-        MixedIntegerQuadrangulation miq(mesh, mesh_fc_uv);
+        geolio::MixedIntegerQuadrangulation miq(mesh, mesh_fc_uv);
+        miq.mode = geolio::MixedIntegerQuadrangulation::Mode::GridAutomorphism;
+        miq.align_singular_vertices = true;
         miq.initialize_cross_field(3, cross_field.frames().data());
         miq.compute();
         save_results();
@@ -64,6 +69,7 @@ namespace geolio::test
     protected:
         void SetUp() override {
             ASSERT_TRUE(mesh.load(std::string(TEST_DATA_PATH)+"cut_cylinder.geogram"));
+            mesh.facets.connect();
             mesh_fc_uv.create_vector_attribute(mesh.facet_corners.attributes(), "tex_coord", 2);
         }
 
@@ -92,23 +98,70 @@ namespace geolio::test
                     << "every boundary edge should lie on an integer grid line";
             } else {
                 EXPECT_LT(nb_grid_aligned, nb_boundary_edges)
-                    << "without set_snap_boundary() the boundary is expected to miss the grid";
+                    << "a free boundary should miss the grid on this cylinder";
             }
         }
     };
 
+    TEST_F(MIQOpenBoundaryExampleTest, DefaultSnapsUVWithoutChangingField) {
+        geolio::MixedIntegerQuadrangulation miq(mesh, mesh_fc_uv);
+        miq.compute();
+        check_boundary(true);
+        EXPECT_TRUE(miq.hard_features.empty());
+        std::vector<double> before, after;
+        miq.get_cross_field(before);
+        miq.mode = geolio::MixedIntegerQuadrangulation::Mode::GridAutomorphism;
+        miq.compute();
+        check_boundary(false);
+        miq.get_cross_field(after);
+        EXPECT_EQ(before, after);
+    }
+
+    TEST_F(MIQOpenBoundaryExampleTest, OptimizedBoundaryCorners) {
+        geolio::OptimizedMIQ solver(mesh, mesh_fc_uv);
+        for (const auto face : mesh.facets) {
+            for (GEO::index_t local = 0; local < 3; ++local) {
+                if (mesh.facets.adjacent(face, local) == GEO::NO_FACET) {
+                    solver.hard_features.push_back({face, local});
+                }
+            }
+        }
+        solver.initialize_cross_field();
+        solver.hard_features.clear();
+        solver.compute();
+        check_boundary(true);
+        const auto quality = solver.quality();
+        EXPECT_EQ(quality.flat, 0u);
+        EXPECT_EQ(quality.flipped, 0u);
+        EXPECT_GT(quality.min_determinant, 0);
+        // Both boundary slivers are much shorter than one grid unit. A full
+        // unit step on either sliver would stretch it thousands of times.
+        EXPECT_LT(quality.max_distortion, 10.0);
+        EXPECT_LT(quality.rms_distortion, 0.2);
+    }
+
     TEST_F(MIQOpenBoundaryExampleTest, boundary_on_integer_grid) {
         {
-            MixedIntegerQuadrangulation miq(mesh, mesh_fc_uv);
-            miq.set_snap_boundary();
+            // Reproduce the boundary-aligned N-RoSy input independently of UV snapping.
+            geolio::MixedIntegerQuadrangulation miq(mesh, mesh_fc_uv);
+            for (const auto face : mesh.facets) {
+                for (GEO::index_t local = 0; local < 3; ++local) {
+                    if (mesh.facets.adjacent(face, local) == GEO::NO_FACET) {
+                        miq.hard_features.push_back({face, local});
+                    }
+                }
+            }
+            miq.initialize_cross_field();
+            miq.hard_features.clear();
             miq.compute();
             check_boundary(true);
+            EXPECT_EQ(miq.quality().flat, 2u);
             save_results("_snap");
         }
         {
-            // A fresh instance: set_snap_boundary() only appends boundary edges to the
-            // hard features, so snapping can only be turned off by not calling it.
-            MixedIntegerQuadrangulation miq(mesh, mesh_fc_uv);
+            geolio::MixedIntegerQuadrangulation miq(mesh, mesh_fc_uv);
+            miq.mode = geolio::MixedIntegerQuadrangulation::Mode::GridAutomorphism;
+            miq.align_singular_vertices = true;
             miq.compute();
             check_boundary(false);
             save_results("_wo_snap");

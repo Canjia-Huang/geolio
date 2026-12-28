@@ -7,6 +7,10 @@ geolio_add_module(geobox
         DEPENDS common CubeCover directional io LpCVT motorcycle local_operation_optimization
 )
 
+if(TARGET ${PROJECT_NAME}::NRosy)
+    target_link_libraries(${MODULE_TARGET} PUBLIC ${PROJECT_NAME}::NRosy)
+endif()
+
 # The MIQ application is registered only when MIQ itself is built.  Linking the
 # module propagates GEOLIO_ENABLE_MIQ to this target's translation units, so
 # the #ifdef guards in application/register_applications.h match the library.
