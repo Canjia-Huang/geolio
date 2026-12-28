@@ -24,10 +24,14 @@ namespace geolio::geobox
             references_ = {
                 {"Mixed-Integer Quadrangulation\n"
                  "David Bommes, Henrik Zimmer and Leif Kobbelt. ACM TOG 28(3), Article 77, 2009.",
-                 "DOI 10.1145/1531326.1531383", "https://doi.org/10.1145/1531326.1531383"}
+                 "DOI 10.1145/1531326.1531383", "https://doi.org/10.1145/1531326.1531383"},
+                {"Volume Parametrization Quantization for Hexahedral Meshing\n"
+                 "H. Brückler, D. Bommes and M. Campen. ACM TOG 41(4), Article 60, 2022.",
+                 "DOI 10.1145/3528223.3530123", "https://doi.org/10.1145/3528223.3530123"}
             };
             reference_note_ = "This CoMISo-based parameterization requires a cross field on the selected "
-                              "mesh's triangles. A single direction per facet defines its orthogonal partner.";
+                              "mesh's triangles. A single direction per facet defines its orthogonal partner. "
+                              "The three constraint modes adapt Fig. 2 of Brückler et al. to surface UVs.";
         }
 
     protected:
@@ -66,7 +70,24 @@ namespace geolio::geobox
             ImGui::Separator();
             ImGui::SetNextItemWidth(slider_width_);
             ImGui::DragFloat("Scale", &scale_, 0.001f, 0.001f, 1e8f);
-            ImGui::Checkbox("Snap boundary", &snap_boundary_);
+            ImGui::Combo("Constraints", &mode_, "Seamless\0Grid automorphism\0Integer grid map\0");
+            if (mode_ == static_cast<int>(MixedIntegerQuadrangulation::Mode::IntegerGridMap)) {
+                ImGui::TextWrapped("Boundary edges snap to integer grid lines and singular vertices to grid points.");
+            } else {
+                if (mode_ == static_cast<int>(MixedIntegerQuadrangulation::Mode::Seamless)) {
+                    ImGui::TextWrapped("Seam translations can be fractional.");
+                } else {
+                    ImGui::TextWrapped("Seam translations are integers.");
+                }
+                ImGui::Checkbox("Align boundary", &align_boundary_);
+                if (ImGui::IsItemHovered()) {
+                    ImGui::SetTooltip("Keep U or V constant along each boundary edge, allowing fractional values.");
+                }
+                ImGui::Checkbox("Align singular vertices", &align_singular_vertices_);
+                if (ImGui::IsItemHovered()) {
+                    ImGui::SetTooltip("Snap both UV coordinates of interior singular vertices to integers.");
+                }
+            }
             ImGui::Separator();
             if (ImGui::Button("Perform", ImVec2(-1.0f, 0.0f)))
                 perform(*source);
@@ -119,8 +140,9 @@ namespace geolio::geobox
                 uv.create_vector_attribute(scratch, name, 2);
                 MixedIntegerQuadrangulation miq(mesh, uv);
                 miq.scale = scale_;
-                if (snap_boundary_)
-                    miq.set_snap_boundary();
+                miq.mode = static_cast<MixedIntegerQuadrangulation::Mode>(mode_);
+                miq.align_boundary = align_boundary_;
+                miq.align_singular_vertices = align_singular_vertices_;
                 miq.initialize_cross_field(count, field->frames());
                 miq.compute();
 
@@ -144,7 +166,10 @@ namespace geolio::geobox
         std::weak_ptr<DirectionalObject> selected_directional_object_;
         std::string message_;
         float scale_ = 30.0f;
-        bool snap_boundary_ = true;
+        // Preserve the panel's previous default of snapping boundaries and singularities.
+        int mode_ = static_cast<int>(MixedIntegerQuadrangulation::Mode::IntegerGridMap);
+        bool align_boundary_ = false;
+        bool align_singular_vertices_ = false;
     };
 }
 
