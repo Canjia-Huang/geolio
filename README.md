@@ -14,8 +14,8 @@ Geolio is a C++20 library for mesh processing.
 
 ## Dependencies
 
-- [Geogram](https://github.com/BrunoLevy/geogram) — install Geogram or point `GEOGRAM_DIR` to its source tree (environment variable or `-DGEOGRAM_DIR=...`).
-- [Eigen3](https://eigen.tuxfamily.org) — located via `find_package(Eigen3)`. If needed, set `-DEigen3_DIR=...` to the directory containing `Eigen3Config.cmake`.
+- [Geogram](https://github.com/BrunoLevy/geogram) — CMake uses `find_package(Geogram)`. If needed, set `-DGEOGRAM_DIR=...` or the `GEOGRAM_DIR` environment variable to the Geogram source directory.
+- [Eigen3](https://eigen.tuxfamily.org) — CMake uses `find_package(Eigen3)`. If needed, set `-DEigen3_DIR=...` to the directory containing `Eigen3Config.cmake`.
 
 ## Building
 
