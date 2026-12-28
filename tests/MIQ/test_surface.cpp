@@ -1,8 +1,9 @@
 #include <geolio/MIQ/cross_field_matching.h>
-#include <geolio/MIQ/miq.h>
+#include <geolio/MIQ/optimized_miq.h>
 #include <algorithm>
 #include <cmath>
 #include <span>
+#include <type_traits>
 #include <limits>
 #include <gtest/gtest.h>
 #include <fstream>
@@ -192,7 +193,9 @@ namespace geolio::test
         check_matrix(Eigen::Map<const Eigen::Matrix2Xd>(uv.data(), 2, uv.size()).transpose(), expected);
     }
 
-    TEST(MIQModes, TetrahedronSeamTranslationsAndSingularVertices) {
+    /// Check both solvers against the independent transition data.
+    template <typename Solver>
+    void check_tetrahedron_modes() {
         // Quarter turns and seam locations are from the independent libigl
         // fixture documented in tests/data/miq_reference/README.md.
         std::ifstream input(std::string(TEST_DATA_PATH) + "miq_reference/surface.txt");
@@ -207,13 +210,13 @@ namespace geolio::test
         read_matrix(input, mismatch);
         read_matrix(input, singular);
         read_matrix(input, seams);
-        ASSERT_FALSE(HasFatalFailure());
+        ASSERT_FALSE(::testing::Test::HasFatalFailure());
 
         GEO::Mesh mesh;
         build_mesh(mesh, vertices, faces);
         GEO::Attribute<double> uv;
         uv.create_vector_attribute(mesh.facet_corners.attributes(), "uv", 2);
-        geolio::MixedIntegerQuadrangulation solver(mesh, uv);
+        Solver solver(mesh, uv);
         Eigen::Matrix<double, 6, 4> frames;
         frames << first.transpose(), second.transpose();
         solver.initialize_cross_field(2, frames.data());
@@ -258,7 +261,8 @@ namespace geolio::test
             }
             if (mode == geolio::MixedIntegerQuadrangulation::Mode::IntegerGridMap) {
                 EXPECT_LE(fractional_singularity, 1e-9);
-            } else if (mode == geolio::MixedIntegerQuadrangulation::Mode::GridAutomorphism) {
+            } else if (mode == geolio::MixedIntegerQuadrangulation::Mode::GridAutomorphism &&
+                       std::is_same_v<Solver, geolio::MixedIntegerQuadrangulation>) {
                 EXPECT_GT(fractional_singularity, 1e-3);
             }
             if (mode == geolio::MixedIntegerQuadrangulation::Mode::Seamless) {
@@ -276,6 +280,14 @@ namespace geolio::test
         for (GEO::index_t i = 0; i < 2 * uv.size(); ++i) {
             EXPECT_NEAR(uv[i], std::round(uv[i]), 1e-9);
         }
+    }
+
+    TEST(MIQModes, TetrahedronSeamTranslationsAndSingularVertices) {
+        check_tetrahedron_modes<geolio::MixedIntegerQuadrangulation>();
+    }
+
+    TEST(MIQModes, OptimizedTetrahedronTransitions) {
+        check_tetrahedron_modes<geolio::OptimizedMIQ>();
     }
 
     TEST(MIQSurface, PreservesOpenBoundaryAndPrunesInteriorEdge) {

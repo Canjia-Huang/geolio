@@ -11,6 +11,11 @@
 
 namespace geolio::miq
 {
+    namespace detail
+    {
+        class Problem;
+    }
+
     /// Rows are XYZ gradients of the three barycentric coordinates on the original face.
     struct TriangleGradient {
         Eigen::Matrix3d basis;
@@ -43,6 +48,22 @@ namespace geolio
      */
     class MixedIntegerQuadrangulation {
     public:
+        virtual ~MixedIntegerQuadrangulation() = default;
+
+        /// Local diagnostics of the bound corner UVs. Positive areas alone do
+        /// not exclude overlapping charts or multiple winding around a vertex.
+        struct Quality {
+            GEO::index_t flipped = 0;
+            GEO::index_t flat = 0;
+            double min_determinant = 0; ///< Signed UV area divided by physical area.
+            double rms_distortion = 0; ///< Area-weighted RMS of normalized stretch errors.
+            double max_distortion = 0; ///< Largest absolute normalized stretch error.
+        };
+
+        /// Read current corner UVs at the current scale. Throws for invalid
+        /// binding, scale or nonfinite values. Flat means exactly zero area.
+        [[nodiscard]] Quality quality() const;
+
         /**
          * @brief Binds the computation to a mesh and to its per-corner UV attribute.
          *
@@ -172,6 +193,9 @@ namespace geolio
         void get_cross_field(std::vector<double>& crosses) const;
 
     protected:
+        /// Fit cut vertex UVs without writing to the destination attribute.
+        [[nodiscard]] virtual Eigen::MatrixXd fit(miq::detail::Problem& problem) const;
+
         const GEO::Mesh& mesh_;
         GEO::Attribute<double>& mesh_fc_uv_;
         std::vector<double> cross_field_;

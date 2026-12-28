@@ -2,5 +2,5 @@
 geolio_add_module(CrossFieldMatching SOURCES cross_field_matching.cpp DEPENDS common)
 
 if(GEOLIO_ENABLE_COMISO)
-    geolio_add_module(MIQ SOURCES miq.cpp DEPENDS NRosy CrossFieldMatching)
+    geolio_add_module(MIQ SOURCES miq.cpp optimized_miq.cpp DEPENDS NRosy CrossFieldMatching)
 endif()

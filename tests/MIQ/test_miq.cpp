@@ -4,7 +4,7 @@
 //
 #ifdef GEOLIO_ENABLE_MIQ
 #include <gtest/gtest.h>
-#include <geolio/MIQ/miq.h>
+#include <geolio/MIQ/optimized_miq.h>
 #include <geogram/mesh/mesh_frame_field.h>
 #include "../utils.h"
 
@@ -117,6 +117,29 @@ namespace geolio::test
         EXPECT_EQ(before, after);
     }
 
+    TEST_F(MIQOpenBoundaryExampleTest, OptimizedBoundaryCorners) {
+        geolio::OptimizedMIQ solver(mesh, mesh_fc_uv);
+        for (const auto face : mesh.facets) {
+            for (GEO::index_t local = 0; local < 3; ++local) {
+                if (mesh.facets.adjacent(face, local) == GEO::NO_FACET) {
+                    solver.hard_features.push_back({face, local});
+                }
+            }
+        }
+        solver.initialize_cross_field();
+        solver.hard_features.clear();
+        solver.compute();
+        check_boundary(true);
+        const auto quality = solver.quality();
+        EXPECT_EQ(quality.flat, 0u);
+        EXPECT_EQ(quality.flipped, 0u);
+        EXPECT_GT(quality.min_determinant, 0);
+        // Both boundary slivers are much shorter than one grid unit. A full
+        // unit step on either sliver would stretch it thousands of times.
+        EXPECT_LT(quality.max_distortion, 10.0);
+        EXPECT_LT(quality.rms_distortion, 0.2);
+    }
+
     TEST_F(MIQOpenBoundaryExampleTest, boundary_on_integer_grid) {
         {
             // Reproduce the boundary-aligned N-RoSy input independently of UV snapping.
@@ -132,6 +155,7 @@ namespace geolio::test
             miq.hard_features.clear();
             miq.compute();
             check_boundary(true);
+            EXPECT_EQ(miq.quality().flat, 2u);
             save_results("_snap");
         }
         {
