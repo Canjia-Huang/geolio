@@ -63,7 +63,7 @@ namespace geolio
         /**
          * @brief Sets the cross field, either from a given field or from nrosy.
          *
-         * @details Fills `PD1_`/`PD2_` (one frame per facet) in one of two ways:
+         * @details Stores one pair of XYZ axes per facet in one of two ways:
          *          the given field is used when both @p vectors_nb_per_facet is
          *          positive and @p crosses is not null; otherwise a smooth 4-RoSy field
          *          is computed with nrosy. In that case every hard feature becomes a
@@ -75,21 +75,21 @@ namespace geolio
          *          calling `compute()`.
          *
          *          For a single vector per facet (and for the field computed by nrosy)
-         *          `PD2_` is derived as the in-plane direction orthogonal to `PD1_`;
-         *          for two or more vectors per facet it is the second input vector.
+         *          the second axis is derived in-plane, orthogonal to the first axis.
+         *          For two or more vectors per facet it is the second input vector.
          *          Usually called by `compute()` when no field has been set yet.
          *
          * @param[in] vectors_nb_per_facet Number of 3D vectors stored per facet in
          *            @p crosses, i.e. the stride is `3 * vectors_nb_per_facet` doubles.
          *            `1` means one direction per facet and the second one is derived
          *            orthogonally; `>= 2` means the first two vectors of each facet are
-         *            used as PD1 and PD2. `0` (the default) always computes the field
+         *            used as U and V. `0` (the default) always computes the field
          *            with nrosy, whatever @p crosses holds.
          * @param[in] crosses Flattened cross field, `3 * vectors_nb_per_facet` doubles per
          *            facet, facet after facet: `crosses[3*N*f + 0..2]` is the first
          *            vector of facet f and (for N >= 2) `crosses[3*N*f + 3..5]` the
          *            second one. Not owned and not kept: its content is copied into
-         *            `PD1_`/`PD2_`. Must contain `3 * vectors_nb_per_facet *
+         *            the solver. Must contain `3 * vectors_nb_per_facet *
          *            mesh.facets.nb()` values when used. May be null.
          * @pre The mesh facets are triangles (see the constructor).
          */
@@ -165,23 +165,16 @@ namespace geolio
         /**
          * @brief Returns the cross field this object holds.
          *
-         * @details One entry per facet: the two frame vectors PD1 and PD2 as six
-         *          consecutive doubles, `{PD1.x, PD1.y, PD1.z, PD2.x, PD2.y, PD2.z}`,
-         *          facet after facet (the layout `miq` expects, see
-         *          `initialize_cross_field`). This is the field used by the last
-         *          parametrization, whether it was given or computed.
-         *
-         * @param[out] crosses Resized to `6 * mesh.facets.nb()` and filled with the
-         *            field. Its previous content is discarded.
-         * @pre A cross field has been initialized or computed; before that `PD1_` and
-         *      `PD2_` are empty and the call must not be made.
+         * @param[out] crosses Replaced with six doubles per facet in facet order
+         *            (U.x, U.y, U.z, V.x, V.y, V.z), before matching.
+         * @throws std::logic_error If no field has been initialized.
          */
-        void get_cross_field(std::vector<double>& crosses);
+        void get_cross_field(std::vector<double>& crosses) const;
 
     protected:
         const GEO::Mesh& mesh_;
         GEO::Attribute<double>& mesh_fc_uv_;
-        Eigen::MatrixXd PD1_, PD2_;
+        std::vector<double> cross_field_;
 
     private:
         double diagonal_;

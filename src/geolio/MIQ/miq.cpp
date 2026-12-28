@@ -292,8 +292,8 @@ namespace geolio::miq
                     for (int i = 0; i < 3; ++i) {
                         const int row = 2 * cut_faces(face, i);
                         const double weighted = element.basis(i, axis) * element.double_area * weights(face);
-                        rhs(row) += weighted * field.first(face, axis);
-                        rhs(row + 1) -= weighted * field.second(face, axis);
+                        rhs(row) += weighted * field.cross_field[6 * face + axis];
+                        rhs(row + 1) -= weighted * field.cross_field[6 * face + 3 + axis];
                         for (int j = 0; j < 3; ++j) {
                             const int column = 2 * cut_faces(face, j);
                             const double value =
@@ -391,8 +391,9 @@ namespace geolio::miq
                 const Eigen::Vector3d edge =
                     (triangle_field::corner(mesh, face, next) - triangle_field::corner(mesh, face, local))
                         .normalized();
-                const double u = std::abs(edge.dot(field.first.row(face).normalized()));
-                const double v = std::abs(edge.dot(field.second.row(face).normalized()));
+                const Eigen::Map<const Eigen::Matrix<double, 3, 2>> axes(field.cross_field.data() + 6 * face);
+                const double u = std::abs(edge.dot(axes.col(0).normalized()));
+                const double v = std::abs(edge.dot(axes.col(1).normalized()));
                 const int offset = u > v ? 1 : 0;
                 const int start = 2 * cut_faces(face, local) + offset;
                 const int end = 2 * cut_faces(face, next) + offset;
@@ -611,21 +612,17 @@ namespace geolio
         const GEO::index_t vectors_nb_per_facet,
         const double* crosses
         ) {
-        Eigen::MatrixXd first, second;
         const bool supplied = vectors_nb_per_facet > 0 && crosses != nullptr;
+        if (supplied && vectors_nb_per_facet > std::numeric_limits<std::size_t>::max() / 3 / mesh_.facets.nb()) {
+            LOG::Fail(std::overflow_error("MIQ field stride exceeds addressable size"));
+        }
+
+        // Commit the new field only after every frame passes validation.
+        std::vector<double> frames(std::size_t{6} * mesh_.facets.nb());
         if (supplied) {
-            if (vectors_nb_per_facet > std::numeric_limits<std::size_t>::max() / 3 / mesh_.facets.nb()) {
-                LOG::Fail(std::overflow_error("MIQ field stride exceeds addressable size"));
-            }
-            const std::size_t stride = 3 * static_cast<std::size_t>(vectors_nb_per_facet);
-            first.resize(mesh_.facets.nb(), 3);
-            second.resize(mesh_.facets.nb(), 3);
+            const std::size_t stride = std::size_t{3} * vectors_nb_per_facet;
             for (const auto face : mesh_.facets) {
-                const double* axes = crosses + stride * face;
-                first.row(face) = Eigen::Map<const Eigen::RowVector3d>(axes);
-                if (vectors_nb_per_facet > 1) {
-                    second.row(face) = Eigen::Map<const Eigen::RowVector3d>(axes + 3);
-                }
+                std::copy_n(crosses + stride * face, vectors_nb_per_facet == 1 ? 3 : 6, frames.data() + 6 * face);
             }
         } else {
             validate_features();
@@ -642,33 +639,35 @@ namespace geolio
             for (const auto& [face, local] : hard_features) {
                 constrain(face, local);
             }
-            first = solver.compute();
-            second.resize(mesh_.facets.nb(), 3);
+            // N-RoSy writes one XYZ per face. Expand backwards in the same
+            // buffer so no unread direction is overwritten.
+            solver.compute(frames.data());
+            for (GEO::index_t face = mesh_.facets.nb() - 1; face > 0; --face) {
+                std::copy_n(frames.data() + 3 * face, 3, frames.data() + 6 * face);
+            }
         }
 
-        if (!supplied || vectors_nb_per_facet == 1) {
-            // Extend planar input with z = 0, including for feature directions.
-            for (const auto face : mesh_.facets) {
+        for (const auto face : mesh_.facets) {
+            Eigen::Map<Eigen::Matrix<double, 3, 2>> axes(frames.data() + 6 * face);
+            if (!supplied || vectors_nb_per_facet == 1) {
                 const auto position = [&](int local) {
                     const auto point = triangle_field::corner(mesh_, face, local);
                     return GEO::vec3(point.x(), point.y(), point.z());
                 };
                 const GEO::vec3 normal = GEO::Geom::triangle_normal(position(0), position(1), position(2));
-                const GEO::vec3 axis(first(face, 0), first(face, 1), first(face, 2));
+                const GEO::vec3 axis(axes(0, 0), axes(1, 0), axes(2, 0));
                 const GEO::vec3 tangent = GEO::cross(normal, axis);
                 if (!(GEO::dot(tangent, tangent) > 0)) {
                     LOG::Fail(std::invalid_argument("MIQ requires a nonzero tangent direction"));
                 }
                 const GEO::vec3 partner = GEO::normalize(tangent);
-                second.row(face) << partner.x, partner.y, partner.z;
+                axes.col(1) << partner.x, partner.y, partner.z;
+            }
+            if (!axes.allFinite() || !(axes.col(0).squaredNorm() > 0) || !(axes.col(1).squaredNorm() > 0)) {
+                LOG::Fail(std::invalid_argument("MIQ requires finite nonzero cross directions"));
             }
         }
-        if (!first.allFinite() || !second.allFinite() || (first.rowwise().squaredNorm().array() <= 0).any() ||
-            (second.rowwise().squaredNorm().array() <= 0).any()) {
-            LOG::Fail(std::invalid_argument("MIQ requires finite nonzero cross directions"));
-        }
-        PD1_.swap(first);
-        PD2_.swap(second);
+        cross_field_.swap(frames);
     }
 
     void MixedIntegerQuadrangulation::validate_features() const {
@@ -689,13 +688,13 @@ namespace geolio
             stiffening_iterations < 0 || local_iterations < 0) {
             LOG::Fail(std::invalid_argument("Invalid MIQ output binding, scale or iteration count"));
         }
-        if (PD1_.rows() != mesh_.facets.nb()) {
+        if (cross_field_.empty()) {
             initialize_cross_field();
         } else {
             validate_features();
         }
 
-        const auto field = CrossFieldMatching::compute(mesh_, PD1_, PD2_);
+        const auto field = CrossFieldMatching::compute(mesh_, cross_field_);
         Eigen::MatrixXi cut_faces;
         miq::Problem solver(mesh_, diagonal_, field, *this, cut_faces);
         const Eigen::MatrixXd uv = solver.solve();
@@ -709,17 +708,11 @@ namespace geolio
         }
     }
 
-    void MixedIntegerQuadrangulation::get_cross_field(std::vector<double>& crosses) {
-        if (PD1_.rows() != mesh_.facets.nb() || PD2_.rows() != mesh_.facets.nb()) {
+    void MixedIntegerQuadrangulation::get_cross_field(std::vector<double>& crosses) const {
+        if (cross_field_.empty()) {
             LOG::Fail(std::logic_error("Initialize the MIQ cross field before reading it"));
         }
-        crosses.resize(6 * mesh_.facets.nb());
-        for (const auto face : mesh_.facets) {
-            for (GEO::index_t axis = 0; axis < 3; ++axis) {
-                crosses[6 * face + axis] = PD1_(face, axis);
-                crosses[6 * face + 3 + axis] = PD2_(face, axis);
-            }
-        }
+        crosses = cross_field_;
     }
 
 }

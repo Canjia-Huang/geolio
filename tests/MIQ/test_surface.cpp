@@ -1,6 +1,8 @@
 #include <geolio/MIQ/cross_field_matching.h>
 #include <geolio/MIQ/miq.h>
+#include <algorithm>
 #include <cmath>
+#include <span>
 #include <limits>
 #include <gtest/gtest.h>
 #include <fstream>
@@ -73,12 +75,16 @@ namespace geolio::test
 
         GEO::Mesh mesh;
         build_mesh(mesh, vertices, faces);
-        const auto field = geolio::CrossFieldMatching::compute(mesh, first, second);
+        Eigen::Matrix<double, 6, 4> frames;
+        frames << first.transpose(), second.transpose();
+        const auto field = geolio::CrossFieldMatching::compute(mesh, {frames.data(), 24});
         EXPECT_EQ(field.mismatch, mismatch);
         EXPECT_EQ(field.singular, singular);
         EXPECT_EQ(field.seams, seams);
-        check_matrix(field.first, aligned_first);
-        check_matrix(field.second, aligned_second);
+        ASSERT_EQ(field.cross_field.size(), 24u);
+        const Eigen::Map<const Eigen::Matrix<double, 6, 4>> aligned(field.cross_field.data());
+        check_matrix(aligned.topRows<3>().transpose(), aligned_first);
+        check_matrix(aligned.bottomRows<3>().transpose(), aligned_second);
 
         Eigen::MatrixXi split_faces;
         const int split_count = field.cut_surface(mesh, split_faces);
@@ -277,17 +283,25 @@ namespace geolio::test
         vertices << 0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0;
         Eigen::MatrixXi faces(2, 3);
         faces << 0, 1, 2, 0, 2, 3;
-        Eigen::MatrixXd first(2, 3), second(2, 3);
-        first << 1, 0, 0, 0, 1, 0;
-        second << 0, 1, 0, -1, 0, 0;
         GEO::Mesh mesh;
         build_mesh(mesh, vertices, faces);
         EXPECT_EQ(mesh.facets.adjacent(0, 2), 1u);
         EXPECT_EQ(mesh.facets.find_adjacent(1, 0), 0u);
         EXPECT_EQ(mesh.facets.adjacent(0, 0), GEO::NO_FACET);
-        const auto field = geolio::CrossFieldMatching::compute(mesh, first, second);
-        EXPECT_THROW((void)geolio::CrossFieldMatching::compute(mesh, first,
-            Eigen::MatrixXd::Zero(2, 3)), std::invalid_argument);
+        GEO::Attribute<double> axes;
+        axes.create_vector_attribute(mesh.facets.attributes(), "axes", 6);
+        const std::vector<double> input{1, 0, 0, 0, 1, 0, 0, 1, 0, -1, 0, 0};
+        std::copy(input.begin(), input.end(), axes.data());
+        const std::span<const double> frames(axes.data(), axes.size() * axes.dimension());
+        const auto field = geolio::CrossFieldMatching::compute(mesh, frames);
+        EXPECT_TRUE(std::equal(input.begin(), input.end(), frames.begin()));
+        EXPECT_THROW((void)geolio::CrossFieldMatching::compute(mesh, frames.first(11)), std::invalid_argument);
+        EXPECT_THROW((void)geolio::CrossFieldMatching::compute(mesh, frames.first(6)), std::invalid_argument);
+        axes[9] = 0;
+        EXPECT_THROW((void)geolio::CrossFieldMatching::compute(mesh, frames), std::invalid_argument);
+        axes[9] = std::numeric_limits<double>::infinity();
+        EXPECT_THROW((void)geolio::CrossFieldMatching::compute(mesh, frames), std::invalid_argument);
+        EXPECT_EQ(field.cross_field, geolio::CrossFieldMatching::compute(mesh, input).cross_field);
         EXPECT_TRUE(field.mismatch.isZero());
         EXPECT_TRUE(field.singular.isZero());
         EXPECT_EQ(field.seams.sum(), 4);
@@ -299,6 +313,29 @@ namespace geolio::test
         EXPECT_EQ(split_faces, faces);
     }
 
+    TEST(MIQSurface, OwnsTwoAxesPerFacetAndPreservesThemOnFailure) {
+        Eigen::MatrixXd vertices(4, 3);
+        vertices << 0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0;
+        Eigen::MatrixXi faces(2, 3);
+        faces << 0, 1, 2, 0, 2, 3;
+        GEO::Mesh mesh;
+        build_mesh(mesh, vertices, faces);
+        GEO::Attribute<double> uv;
+        uv.create_vector_attribute(mesh.facet_corners.attributes(), "tex_coord", 2);
+        geolio::MixedIntegerQuadrangulation solver(mesh, uv);
+        double input[] = {2, 0, 0, 0, 3, 0, 0, 0, 1, 0, 4, 0, -5, 0, 0, 0, 0, 1};
+        const std::vector<double> expected{2, 0, 0, 0, 3, 0, 0, 4, 0, -5, 0, 0};
+        solver.initialize_cross_field(3, input);
+        input[12] = 0;
+        EXPECT_THROW(solver.initialize_cross_field(3, input), std::invalid_argument);
+        std::vector<double> output;
+        solver.get_cross_field(output);
+        EXPECT_EQ(output, expected);
+        solver.compute();
+        solver.get_cross_field(output);
+        EXPECT_EQ(output, expected);
+    }
+
     TEST(MIQSurface, RejectsInvalidAdjacencyWithoutRepairingIt) {
         GEO::Mesh mesh;
         mesh.vertices.create_vertex(GEO::vec3(0, 0, 0));
@@ -308,9 +345,8 @@ namespace geolio::test
         mesh.facets.connect();
         mesh.facets.set_adjacent(0, 0, 0);
 
-        const Eigen::MatrixXd first = Eigen::RowVector3d::UnitX();
-        const Eigen::MatrixXd second = Eigen::RowVector3d::UnitY();
-        EXPECT_THROW((void)geolio::CrossFieldMatching::compute(mesh, first, second), std::invalid_argument);
+        const double axes[] = {1, 0, 0, 0, 1, 0};
+        EXPECT_THROW((void)geolio::CrossFieldMatching::compute(mesh, axes), std::invalid_argument);
         EXPECT_EQ(mesh.facets.adjacent(0, 0), 0u);
     }
 
@@ -321,8 +357,8 @@ namespace geolio::test
         const auto check_invalid = [&]() {
             GEO::Mesh mesh;
             build_mesh(mesh, vertices, faces);
-            const Eigen::MatrixXd axes = Eigen::MatrixXd::Ones(faces.rows(), 3);
-            EXPECT_THROW((void)geolio::CrossFieldMatching::compute(mesh, axes, axes), std::invalid_argument);
+            const std::vector<double> axes(6 * mesh.facets.nb(), 1.0);
+            EXPECT_THROW((void)geolio::CrossFieldMatching::compute(mesh, axes), std::invalid_argument);
         };
         faces << 0, 1, 2, 0, 3, 2;
         check_invalid();

@@ -127,17 +127,18 @@ namespace geolio
 
     CrossFieldMatching CrossFieldMatching::compute(
         const GEO::Mesh& mesh,
-        const Eigen::MatrixXd& first,
-        const Eigen::MatrixXd& second
+        std::span<const double> cross_field
         ) {
-        if (first.rows() != mesh.facets.nb() || second.rows() != mesh.facets.nb() || first.cols() != 3 ||
-            second.cols() != 3 || !first.allFinite() || !second.allFinite()) {
-            LOG::Fail(std::invalid_argument("MIQ expects two finite XYZ directions per triangle"));
+        if (cross_field.size() % 6 != 0 || cross_field.size() / 6 != mesh.facets.nb()) {
+            LOG::Fail(std::invalid_argument("Expected six cross field values per triangle"));
         }
         Eigen::MatrixXd normals;
         triangle_field::validate(mesh, &normals);
         Eigen::MatrixXd tangent(mesh.facets.nb(), 3), bitangent(mesh.facets.nb(), 3);
         Eigen::MatrixXd bisector(mesh.facets.nb(), 3), perpendicular(mesh.facets.nb(), 3);
+        const auto frame = [&](GEO::index_t face) {
+            return Eigen::Map<const Eigen::Matrix<double, 3, 2>>(cross_field.data() + 6 * face);
+        };
         const auto angle = [&](GEO::index_t face, const Eigen::Vector3d& direction) {
             return std::atan2(bitangent.row(face).dot(direction), tangent.row(face).dot(direction));
         };
@@ -149,10 +150,11 @@ namespace geolio
             const Eigen::Vector3d axis = edge.normalized();
             tangent.row(face) = axis;
             bitangent.row(face) = axis.cross(other).normalized().cross(axis).normalized();
-            if (!(first.row(face).squaredNorm() > 0) || !(second.row(face).squaredNorm() > 0)) {
-                LOG::Fail(std::invalid_argument("MIQ requires nonzero directions"));
+            const auto axes = frame(face);
+            if (!axes.allFinite() || !(axes.col(0).squaredNorm() > 0) || !(axes.col(1).squaredNorm() > 0)) {
+                LOG::Fail(std::invalid_argument("MIQ requires finite nonzero directions"));
             }
-            const double middle = (wrap(angle(face, first.row(face))) + wrap(angle(face, second.row(face)))) / 2;
+            const double middle = (wrap(angle(face, axes.col(0))) + wrap(angle(face, axes.col(1)))) / 2;
             const double right = wrap(middle + quarter);
             bisector.row(face) = std::cos(middle) * tangent.row(face) + std::sin(middle) * bitangent.row(face);
             perpendicular.row(face) = std::cos(right) * tangent.row(face) + std::sin(right) * bitangent.row(face);
@@ -178,23 +180,24 @@ namespace geolio
         });
 
         CrossFieldMatching field;
-        field.first.resize(mesh.facets.nb(), 3);
-        field.second.resize(mesh.facets.nb(), 3);
+        field.cross_field.resize(cross_field.size());
         field.mismatch.setZero(mesh.facets.nb(), 3);
         field.singular.setZero(mesh.vertices.nb());
         std::vector<bool> boundary(mesh.vertices.nb(), false);
         for (const auto face : mesh.facets) {
             // Select the original signed axes immediately on either side of the combed bisector.
+            const auto input = frame(face);
             const std::array<Eigen::Vector3d, 4> axes = {
-                first.row(face), -first.row(face), second.row(face), -second.row(face)
+                input.col(0), -input.col(0), input.col(1), -input.col(1)
             };
             const double reference = angle(face, bisector.row(face));
             std::array<double, 4> offsets;
             for (int index = 0; index < 4; ++index) {
                 offsets[index] = wrap(angle(face, axes[index]) - reference);
             }
-            field.first.row(face) = axes[std::min_element(offsets.begin(), offsets.end()) - offsets.begin()];
-            field.second.row(face) = axes[std::max_element(offsets.begin(), offsets.end()) - offsets.begin()];
+            Eigen::Map<Eigen::Matrix<double, 3, 2>> output(field.cross_field.data() + 6 * face);
+            output.col(0) = axes[std::min_element(offsets.begin(), offsets.end()) - offsets.begin()];
+            output.col(1) = axes[std::max_element(offsets.begin(), offsets.end()) - offsets.begin()];
 
             for (GEO::index_t local = 0; local < 3; ++local) {
                 const auto neighbor = mesh.facets.adjacent(face, local);
