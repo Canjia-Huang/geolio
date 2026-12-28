@@ -5,6 +5,7 @@
 #ifndef GEOLIO_MIQ_H
 #define GEOLIO_MIQ_H
 #include <Eigen/Core>
+#include <optional>
 #include <vector>
 #include <geogram/mesh/mesh.h>
 
@@ -32,7 +33,7 @@ namespace geolio
      *            1. a 4-RoSy cross field is either given, or computed with nrosy
      *               and aligned with the hard features (`initialize_cross_field`);
      *            2. the parametrization is solved on the mesh cut along the
-     *               field's singularities, with one integer variable per cut
+     *               field's singularities, with one translation pair per seam chain
      *               (`compute`).
      *          Solver settings are public members.
      *
@@ -122,7 +123,7 @@ namespace geolio
             const double* crosses = nullptr);
 
         /**
-         * @brief Solves the integer-grid parametrization and writes the UV attribute.
+         * @brief Solves the selected parametrization and writes the UV attribute.
          *
          * @details Computes the cross field first when none has been initialized yet
          *          (`initialize_cross_field` is then called without arguments), then runs
@@ -141,6 +142,35 @@ namespace geolio
          */
         void compute();
 
+        /**
+         * @brief Surface analogues of the CubeCover constraints in Fig. 2 of
+         * H. Brückler, D. Bommes and M. Campen, "Volume Parametrization Quantization
+         * for Hexahedral Meshing", ACM Transactions on Graphics 41(4), Article 60,
+         * 2022. https://doi.org/10.1145/3528223.3530123
+         *
+         * Use quarter turns in the UV plane. These are constraints on transitions,
+         * boundaries and singularities, not a guarantee of injectivity or quad quality.
+         */
+        enum class Mode {
+            Seamless,         ///< Real-valued seam translations.
+            GridAutomorphism, ///< Integer seam translations.
+            IntegerGridMap    ///< Also snap boundary lines and interior singular vertices.
+        };
+
+        /// Unset by default to preserve DoRound and SingularityRound for existing callers.
+        /// An explicit mode overrides both switches. Changing modes reuses the field
+        /// and never appends boundary edges to hard_features.
+        std::optional<Mode> mode;
+
+        /// Keep one UV coordinate constant per boundary edge, possibly fractional.
+        /// IntegerGridMap always enforces an integer constant. Unlike set_snap_boundary(),
+        /// this affects only the UV solve, leaving the N-RoSy constraints unchanged.
+        bool align_boundary = false;
+
+        /// Snap both coordinates of interior singular vertices in explicit modes.
+        /// IntegerGridMap always does so.
+        bool align_singular_vertices = false;
+
         /// Global gradient scale controlling the resulting quad resolution: larger
         /// values mean finer quads (the gradient is divided by the mesh's bounding-box
         /// diagonal by the backend).
@@ -155,15 +185,14 @@ namespace geolio
         int iter = 5;
         /// Number of local iterations of the mixed-integer rounding.
         int local_iter = 5;
-        /// Whether the integer rounding is enabled (false is useful for debugging only).
+        /// Without an explicit mode, round translations and round_vertices.
         bool DoRound = true;
-        /// Whether cones (singular vertices) are additionally rounded to integer
-        /// coordinates.
+        /// Without an explicit mode, snap interior singular vertices.
         bool SingularityRound = true;
         /// Indices of additional mesh vertices whose UV position is snapped to integer
-        /// coordinates.
+        /// coordinates in all explicit modes, including Seamless.
         std::vector<int> round_vertices = std::vector<int>();
-        /// Hard features to snap to integer grid lines, as (facet, local edge) pairs:
+        /// Hard features to snap to integer grid lines in every mode, as (facet, local edge) pairs:
         /// entry `{f, lv}` denotes the edge from corner `lv` to corner `(lv + 1) % 3` of
         /// facet `f`. Used both as MIQ hard constraints and as alignment constraints of
         /// the cross field computed by `initialize_cross_field`. Entries must have

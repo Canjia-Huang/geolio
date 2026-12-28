@@ -101,6 +101,154 @@ namespace geolio::test
         check_matrix(double_area, areas);
     }
 
+    TEST(MIQModes, BoundaryConstraintsAreLocalToEachSolve) {
+        Eigen::MatrixXd vertices(4, 3);
+        vertices << 0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0;
+        Eigen::MatrixXi faces(2, 3);
+        faces << 0, 1, 2, 0, 2, 3;
+        GEO::Mesh mesh;
+        build_mesh(mesh, vertices, faces);
+        GEO::Attribute<double> uv;
+        uv.create_vector_attribute(mesh.facet_corners.attributes(), "uv", 2);
+        geolio::MixedIntegerQuadrangulation solver(mesh, uv);
+        const double axes[] = {1, 0, 0, 1, 0, 0};
+        solver.initialize_cross_field(1, axes);
+        solver.scale = 2.25 * std::sqrt(2.0);
+        solver.DoRound = false;
+        solver.SingularityRound = false;
+        ASSERT_FALSE(solver.mode.has_value());
+
+        // The unit square has diagonal sqrt(2). The unconstrained minimizer is
+        // (2.25 y, -2.25 x), and the nearest integer side length is two.
+        for (const auto mode : {geolio::MixedIntegerQuadrangulation::Mode::IntegerGridMap,
+                                geolio::MixedIntegerQuadrangulation::Mode::GridAutomorphism,
+                                geolio::MixedIntegerQuadrangulation::Mode::Seamless}) {
+            solver.mode = mode;
+            solver.align_boundary = mode == geolio::MixedIntegerQuadrangulation::Mode::GridAutomorphism;
+            solver.compute();
+            EXPECT_TRUE(solver.hard_features.empty());
+            const double side = mode == geolio::MixedIntegerQuadrangulation::Mode::IntegerGridMap ? 2.0 : 2.25;
+            Eigen::MatrixXd expected(mesh.facet_corners.nb(), 2);
+            for (const auto corner : mesh.facet_corners) {
+                const auto point = mesh.vertices.point(mesh.facet_corners.vertex(corner));
+                expected.row(corner) << side * point.y, -side * point.x;
+            }
+            check_matrix(Eigen::Map<const Eigen::Matrix2Xd>(uv.data(), 2, uv.size()).transpose(), expected);
+        }
+        // Projecting a (4/5, 3/5) frame onto the boundary axes leaves
+        // fractional side lengths of 2.25 * 4/5 without integer snapping.
+        const double rotated[] = {0.8, 0.6, 0, 0.8, 0.6, 0};
+        solver.initialize_cross_field(1, rotated);
+        solver.align_boundary = true;
+        solver.compute();
+        for (const auto face : mesh.facets) {
+            for (GEO::index_t local = 0; local < 3; ++local) {
+                if (mesh.facets.adjacent(face, local) != GEO::NO_FACET) {
+                    continue;
+                }
+                const auto start = mesh.facets.corner(face, local);
+                const auto end = mesh.facets.corner(face, (local + 1) % 3);
+                const double du = std::abs(uv[2 * start] - uv[2 * end]);
+                const double dv = std::abs(uv[2 * start + 1] - uv[2 * end + 1]);
+                EXPECT_NEAR(std::min(du, dv), 0.0, 1e-12);
+                EXPECT_NEAR(std::max(du, dv), 1.8, 1e-12);
+            }
+        }
+
+        solver.mode = static_cast<geolio::MixedIntegerQuadrangulation::Mode>(99);
+        uv.fill(17);
+        EXPECT_THROW(solver.compute(), std::invalid_argument);
+        for (GEO::index_t i = 0; i < 2 * uv.size(); ++i) {
+            EXPECT_EQ(uv[i], 17);
+        }
+    }
+
+    TEST(MIQModes, TetrahedronSeamTranslationsAndSingularVertices) {
+        // Quarter turns and seam locations are from the independent libigl
+        // fixture documented in tests/data/miq_reference/README.md.
+        std::ifstream input(std::string(TEST_DATA_PATH) + "miq_reference/surface.txt");
+        ASSERT_TRUE(input);
+        Eigen::MatrixXd vertices(4, 3), first(4, 3), second(4, 3);
+        Eigen::MatrixXi faces(4, 3), mismatch(4, 3), seams(4, 3);
+        Eigen::VectorXi singular(4);
+        read_matrix(input, vertices);
+        read_matrix(input, faces);
+        read_matrix(input, first);
+        read_matrix(input, second);
+        read_matrix(input, mismatch);
+        read_matrix(input, singular);
+        read_matrix(input, seams);
+        ASSERT_FALSE(HasFatalFailure());
+
+        GEO::Mesh mesh;
+        build_mesh(mesh, vertices, faces);
+        GEO::Attribute<double> uv;
+        uv.create_vector_attribute(mesh.facet_corners.attributes(), "uv", 2);
+        geolio::MixedIntegerQuadrangulation solver(mesh, uv);
+        Eigen::Matrix<double, 6, 4> frames;
+        frames << first.transpose(), second.transpose();
+        solver.initialize_cross_field(2, frames.data());
+        solver.iter = 0;
+        const auto position = [&](GEO::index_t face, GEO::index_t local) {
+            return Eigen::Vector2d(Eigen::Map<const Eigen::Vector2d>(uv.data() + 2 * mesh.facets.corner(face, local)));
+        };
+        for (const auto mode : {geolio::MixedIntegerQuadrangulation::Mode::Seamless,
+                                geolio::MixedIntegerQuadrangulation::Mode::GridAutomorphism,
+                                geolio::MixedIntegerQuadrangulation::Mode::IntegerGridMap}) {
+            solver.mode = mode;
+            solver.compute();
+            double fractional_shift = 0;
+            double fractional_singularity = 0;
+            for (const auto face : mesh.facets) {
+                for (GEO::index_t local = 0; local < 3; ++local) {
+                    const auto vertex = mesh.facets.vertex(face, local);
+                    const auto point = position(face, local);
+                    if (singular(vertex)) {
+                        fractional_singularity = std::max(
+                            fractional_singularity, (point.array() - point.array().round()).abs().maxCoeff());
+                    }
+                    if (!seams(face, local)) {
+                        continue;
+                    }
+                    const auto neighbor = mesh.facets.adjacent(face, local);
+                    const auto reverse = mesh.facets.find_adjacent(neighbor, face);
+                    // Apply the inverse quarter turn in the UV plane. Equality
+                    // at both endpoints implies equality along the entire edge.
+                    const auto rotate = [&](Eigen::Vector2d value) {
+                        for (int turn = 0; turn < mismatch(face, local); ++turn) {
+                            value = Eigen::Vector2d(value.y(), -value.x());
+                        }
+                        return value;
+                    };
+                    const Eigen::Vector2d shift = position(neighbor, (reverse + 1) % 3) - rotate(point);
+                    const Eigen::Vector2d other = position(neighbor, reverse) - rotate(position(face, (local + 1) % 3));
+                    // Allow sparse elimination roundoff on coordinates of order 10.
+                    EXPECT_LE((shift - other).norm(), 1e-9);
+                    fractional_shift = std::max(fractional_shift, (shift.array() - shift.array().round()).abs().maxCoeff());
+                }
+            }
+            if (mode == geolio::MixedIntegerQuadrangulation::Mode::IntegerGridMap) {
+                EXPECT_LE(fractional_singularity, 1e-9);
+            } else if (mode == geolio::MixedIntegerQuadrangulation::Mode::GridAutomorphism) {
+                EXPECT_GT(fractional_singularity, 1e-3);
+            }
+            if (mode == geolio::MixedIntegerQuadrangulation::Mode::Seamless) {
+                EXPECT_GT(fractional_shift, 1e-3);
+            } else {
+                EXPECT_LE(fractional_shift, 1e-9);
+            }
+        }
+
+        solver.mode = geolio::MixedIntegerQuadrangulation::Mode::Seamless;
+        solver.align_singular_vertices = true;
+        solver.compute();
+        // All four vertices are singular, including the vertex with three copies.
+        ASSERT_TRUE(singular.all());
+        for (GEO::index_t i = 0; i < 2 * uv.size(); ++i) {
+            EXPECT_NEAR(uv[i], std::round(uv[i]), 1e-9);
+        }
+    }
+
     TEST(MIQSurface, PreservesOpenBoundaryAndPrunesInteriorEdge) {
         Eigen::MatrixXd vertices(4, 3);
         vertices << 0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0;
