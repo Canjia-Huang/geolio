@@ -219,16 +219,16 @@ namespace geolio::test
     TEST(FrameFieldApplications, ParametrizationMenu) {
         geobox::register_additional_Applications();
         geobox::ApplicationObjects scene;
-        std::set<std::string> expected{"CubeCover", "AlgoHex CubeCover", "Extract Integer Grid"};
+        std::set<std::string> expected{"CubeCover", "CubeCover (AlgoHex)", "Extract Integer Grid"};
 #ifdef GEOLIO_ENABLE_MIQ
-        expected.insert("Mixed Integer Quadrangulation");
-        expected.insert("Optimized MIQ");
+        expected.insert("Mixed integer quadrangulation");
+        expected.insert("Mixed integer quadrangulation (optimized)");
 #endif
         for (const auto& entry : geobox::BaseApplicationRegistry::instance().entries()) {
             const auto name = entry.creator(entry.menu_path, scene)->application_name();
-            if (name == "CubeCover" || name == "AlgoHex CubeCover" ||
-                name == "Extract Integer Grid" || name == "Mixed Integer Quadrangulation" ||
-                name == "Optimized MIQ") {
+            if (name == "CubeCover" || name == "CubeCover (AlgoHex)" ||
+                name == "Extract Integer Grid" || name == "Mixed integer quadrangulation" ||
+                name == "Mixed integer quadrangulation (optimized)") {
                 EXPECT_EQ(entry.menu_path, std::vector<std::string>{"parametrization"}) << name;
                 EXPECT_EQ(expected.erase(name), 1u) << name;
             }
@@ -239,6 +239,7 @@ namespace geolio::test
     template <class Panel>
     void check_cover(
         const char* attribute,
+        const char* expected_grid_name,
         CubeCover::Mode default_mode
         ) {
         geobox::ApplicationObjects scene;
@@ -279,7 +280,7 @@ namespace geolio::test
         ASSERT_EQ(scene.size(), 4u);
         const auto grid = std::dynamic_pointer_cast<geobox::MeshObject>(scene.back());
         ASSERT_TRUE(grid);
-        EXPECT_EQ(grid->name(), panel.application_name() + " Grid (sample)");
+        EXPECT_EQ(grid->name(), expected_grid_name);
         EXPECT_TRUE(grid->visible());
         EXPECT_FALSE(source->visible());
         EXPECT_FALSE(field->visible());
@@ -313,7 +314,7 @@ namespace geolio::test
     }
 
     TEST(FrameFieldApplications, CubeCoverSuppliedFrames) {
-        check_cover<CubeCoverPanel>("cubecover_uvw", CubeCover::Mode::IntegerGridMap);
+        check_cover<CubeCoverPanel>("cubecover_uvw", "CubeCover Grid (sample)", CubeCover::Mode::IntegerGridMap);
     }
 
     TEST(FrameFieldApplications, AlgoHexDefaultsToIntegerGridOnUnitCube) {
@@ -343,7 +344,8 @@ namespace geolio::test
     }
 
     TEST(FrameFieldApplications, AlgoHexCubeCoverSuppliedFrames) {
-        check_cover<AlgoHexCoverPanel>("algohex_uvw", CubeCover::Mode::IntegerGridMap);
+        check_cover<AlgoHexCoverPanel>(
+            "algohex_uvw", "AlgoHex CubeCover Grid (sample)", CubeCover::Mode::IntegerGridMap);
     }
 
     TEST(FrameFieldApplications, SingularitiesUseAttachedFieldsAndDisplayIndices) {

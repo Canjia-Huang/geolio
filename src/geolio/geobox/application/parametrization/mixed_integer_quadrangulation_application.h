@@ -20,7 +20,7 @@ namespace geolio::geobox
     class MixedIntegerQuadratulationApplication : public BaseApplication {
     public:
         explicit MixedIntegerQuadratulationApplication(ApplicationObjects& objects)
-            : MixedIntegerQuadratulationApplication(objects, "Mixed Integer Quadrangulation") {}
+            : MixedIntegerQuadratulationApplication(objects, "Mixed integer quadrangulation") {}
 
     protected:
         MixedIntegerQuadratulationApplication(ApplicationObjects& objects, const char* title)
@@ -207,7 +207,7 @@ namespace geolio::geobox
     class OptimizedMIQApplication : public MixedIntegerQuadratulationApplication {
     public:
         explicit OptimizedMIQApplication(ApplicationObjects& objects)
-            : MixedIntegerQuadratulationApplication(objects, "Optimized MIQ") {
+            : MixedIntegerQuadratulationApplication(objects, "Mixed integer quadrangulation (optimized)") {
             menu_tooltip_ = "Reduce UV distortion and repair collapsed or flipped triangles.";
             references_.push_back({
                 "Locally Meshable Frame Fields\nHeng Liu and David Bommes. ACM TOG 42(4), Article 112, 2023.",

@@ -8,7 +8,8 @@ namespace geolio::geobox
     class AlgoHexCubeCoverApplication : public CubeCoverApplicationBase {
     public:
         explicit AlgoHexCubeCoverApplication(ApplicationObjects& objects)
-            : CubeCoverApplicationBase("AlgoHex CubeCover", objects, "algohex_uvw", CubeCover::Mode::IntegerGridMap) {
+            : CubeCoverApplicationBase(
+                "CubeCover (AlgoHex)", objects, "algohex_uvw", CubeCover::Mode::IntegerGridMap, "AlgoHex CubeCover Grid") {
             references_.push_back({
                 "Locally Meshable Frame Fields\nH. Liu and D. Bommes. ACM TOG 42(4), Article 112, 1–20, 2023.",
                 "DOI 10.1145/3592457", "https://doi.org/10.1145/3592457"
