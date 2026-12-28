@@ -81,7 +81,7 @@ namespace geolio::miq
     {
         Problem::Problem(
             const GEO::Mesh& input,
-            double diagonal,
+            const double diagonal,
             const CrossFieldMatching& matching,
             const MixedIntegerQuadrangulation& options,
             Eigen::MatrixXi& indices
@@ -170,13 +170,13 @@ namespace geolio::miq
                         );
                     }
                 } else {
-                    auto v1 = seam[1];
+                    const auto v1 = seam[1];
                     previous_copy = cut_faces(v1.f0, v1.k0);
                 }
 
                 // The first entry records only the starting vertex.
                 for (auto it = seam.begin() + 1; it != seam.end(); ++it) {
-                    auto vertex = *it;
+                    const auto vertex = *it;
                     // choose the correct side of the seam
                     int f, k, ff, kk;
                     if (previous_copy == cut_faces(vertex.f0, vertex.k0)) {
@@ -783,5 +783,4 @@ namespace geolio
         }
         crosses = cross_field_;
     }
-
 }

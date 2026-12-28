@@ -34,7 +34,7 @@ cmake --build build --config Release --parallel
 | `GEOLIO_ENABLE_COMISO` | `ON` | Fetch CoMISo and build N-RoSy and MIQ. On Linux, CoMISo requires BLAS (`libblas-dev` on Ubuntu). macOS uses Accelerate. Windows needs no BLAS package. |
 | `GEOLIO_ENABLE_LBFGS_LITE` | `OFF` | Fetch and enable LBFGS-Lite |
 
-## Using Geolio as a submodule
+## Using as a submodule
 
 ```bash
 git submodule add https://github.com/Canjia-Huang/geolio.git third_party/geolio
