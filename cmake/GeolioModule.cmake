@@ -59,6 +59,10 @@ function(geolio_add_module module)
             message(FATAL_ERROR "geolio_add_module(${module}): no .cpp sources found")
         endif()
         add_library(${module_target} OBJECT ${module_sources})
+        # Eigen-heavy translation units can exceed the COFF section limit in MSVC Debug builds (C1128).
+        if(MSVC)
+            target_compile_options(${module_target} PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/bigobj>)
+        endif()
         # The objects are linked into the shared Geolio library, so they must be
         # position independent on platforms where that is not the default.
         set_target_properties(${module_target} PROPERTIES
