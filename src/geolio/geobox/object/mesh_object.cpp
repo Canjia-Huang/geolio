@@ -3,6 +3,10 @@
 // Copyright (c) 2026 Graphics@XMU (https://graphics.xmu.edu.cn). All rights reserved.
 //
 #include "mesh_object.h"
+#include <cmath>
+#include <fstream>
+#include <iomanip>
+#include <locale>
 #include <limits>
 #include <map>
 #include <geogram/basic/file_system.h>
@@ -2695,11 +2699,73 @@ namespace geolio::geobox
         return result;
     }
 
+    std::vector<std::string> MeshObject::hexex_attributes() const {
+        std::vector<std::string> names;
+        if (mesh_.vertices.dimension() != 3 || !mesh_.vertices.nb() ||
+            !mesh_.cells.nb() || !mesh_.cells.are_simplices())
+            return names;
+
+        for (const auto& attribute : attribute_infos()) {
+            if (attribute.is_corner_uvw())
+                names.push_back(attribute.name);
+        }
+        return names;
+    }
+
+    bool MeshObject::save_hexex(
+        const std::string& filename,
+        const std::string& attribute
+        ) const {
+        const auto names = hexex_attributes();
+        if (std::ranges::find(names, attribute) == names.end())
+            return false;
+
+        const GEO::Attribute<GEO::vec3> uvw(mesh_.cell_corners.attributes(), attribute);
+        // Validate before opening a potentially existing destination.
+        for (const auto vertex : mesh_.vertices) {
+            for (GEO::coord_index_t axis = 0; axis < 3; ++axis) {
+                if (!std::isfinite(mesh_vertex_coordinate(mesh_, vertex, axis)))
+                    return false;
+            }
+        }
+        for (const auto cell : mesh_.cells) {
+            for (GEO::index_t local = 0; local < 4; ++local) {
+                const auto& value = uvw[mesh_.cells.corner(cell, local)];
+                if (mesh_.cells.vertex(cell, local) >= mesh_.vertices.nb() ||
+                    !std::isfinite(value.x) || !std::isfinite(value.y) || !std::isfinite(value.z))
+                    return false;
+            }
+        }
+
+        // The registered HexEx handler only reads. Match CubeCover's plain
+        // text output, keeping distinct values on either side of a chart seam.
+        std::ofstream output(filename);
+        if (!output)
+            return false;
+        output.imbue(std::locale::classic());
+        output << std::setprecision(std::numeric_limits<double>::max_digits10);
+        output << mesh_.vertices.nb() << '\n';
+        for (const auto vertex : mesh_.vertices) {
+            for (GEO::coord_index_t axis = 0; axis < 3; ++axis)
+                output << mesh_vertex_coordinate(mesh_, vertex, axis) << (axis == 2 ? '\n' : ' ');
+        }
+        output << mesh_.cells.nb() << '\n';
+        for (const auto cell : mesh_.cells) {
+            for (GEO::index_t local = 0; local < 4; ++local)
+                output << mesh_.cells.vertex(cell, local) << ' ';
+            for (GEO::index_t local = 0; local < 4; ++local)
+                output << uvw[mesh_.cells.corner(cell, local)] << (local == 3 ? '\n' : ' ');
+        }
+        output.close();
+        return !output.fail();
+    }
+
     bool MeshObject::can_write_extension(
         const std::string& extension
         ) const {
-        // The formats GeoLio registers to read the files of other tools have no
-        // save() (see geolio/io/io.h): they are read-only, whatever the mesh.
+        if (extension == "hexex")
+            return !hexex_attributes().empty();
+
         static const char* const CAN_WRITE_EXTENSIONS[] = {
             "geogram", "mesh", "msh", "obj", "off", "pts", "stl"
         };
@@ -2709,6 +2775,11 @@ namespace geolio::geobox
     bool MeshObject::save(
         const std::string& filename
         ) {
+        if (GEO::FileSystem::extension(filename) == "hexex") {
+            const auto names = hexex_attributes();
+            return names.size() == 1 && save_hexex(filename, names.front());
+        }
+
         // The data an application computed lives in the attributes of the mesh
         // (e.g. the "weight" of a sizing field): unlike the default flags, which
         // save none, all of them are written.

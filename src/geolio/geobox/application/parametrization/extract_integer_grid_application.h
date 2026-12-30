@@ -16,9 +16,7 @@ namespace geolio::geobox
 
     protected:
         static bool compatible(const MeshObject::AttributeInfo& attribute) {
-            return attribute.subelements == GEO::MESH_CELL_CORNERS &&
-                   ((attribute.holds<double>() && attribute.dimension == 3) ||
-                    (attribute.holds<GEO::vec3>() && attribute.dimension == 1));
+            return attribute.is_corner_uvw();
         }
 
         void draw_window_contents() override {

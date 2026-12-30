@@ -350,24 +350,45 @@ namespace geolio::geobox
         // dialog was opened on the object whose row was right-clicked. Its
         // label is the one that save was given (see
         // open_object_save_dialog()).
+        constexpr const char* HEXEX_POPUP = "Select UVW for HexEx##hexex_save";
+        const auto finish_save = [&](const BaseObject& object, const bool saved) {
+            if (saved) {
+                last_save_extension_ = GEO::FileSystem::extension(filename_);
+                LOG::INFO("Saved `{}` to {}", object.name(), filename_);
+            } else {
+                LOG::ERROR("Could not save `{}` to {}", object.name(), filename_);
+            }
+            object_to_save_.reset();
+        };
         if (draw_file_dialog(
                 object_save_dialog_label_.c_str(),
                 filename_,
                 GEO::geo_imgui_string_length)) {
             if (const auto object = object_to_save_.lock()) {
-                if (object->save(filename_)) {
-                    // The format the object was actually written in, which the
-                    // next save proposes again: the format can be chosen in the
-                    // dialog, and it is not necessarily the one proposed there
-                    // (see open_object_save_dialog()).
-                    last_save_extension_ =
-                        GEO::FileSystem::extension(filename_);
-                    LOG::INFO("Saved `{}` to {}", object->name(), filename_);
-                } else
-                    LOG::ERROR(
-                        "Could not save `{}` to {}", object->name(), filename_);
+                const auto mesh = std::dynamic_pointer_cast<MeshObject>(object);
+                if (mesh && GEO::FileSystem::extension(filename_) == "hexex" &&
+                    mesh->hexex_attributes().size() > 1) {
+                    ImGui::OpenPopup(HEXEX_POPUP);
+                } else {
+                    finish_save(*object, object->save(filename_));
+                }
             }
-            object_to_save_.reset();
+        }
+        if (ImGui::BeginPopupModal(HEXEX_POPUP, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+            if (const auto mesh = std::dynamic_pointer_cast<MeshObject>(object_to_save_.lock())) {
+                ImGui::TextUnformatted("Choose a cell-corner map to export:");
+                for (const auto& name : mesh->hexex_attributes()) {
+                    if (ImGui::Selectable(name.c_str())) {
+                        finish_save(*mesh, mesh->save_hexex(filename_, name));
+                        break;
+                    }
+                }
+            }
+            if (ImGui::Button("Cancel") || object_to_save_.expired()) {
+                object_to_save_.reset();
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::EndPopup();
         }
 
         if (status_bar_->active()) {

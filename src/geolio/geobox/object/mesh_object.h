@@ -201,27 +201,23 @@ namespace geolio::geobox
 
         /**
          * @brief Saves the mesh of this object to @p filename.
-         * @details Written through the GeoGram mesh IO factory, i.e. in the
-         *          format the file extension asks for, with the handlers the
-         *          application registered (see
-         *          register_additional_MeshIOHandlers()), the same ones the
-         *          load menu uses. The attributes of the mesh are saved too:
-         *          what an application computed (e.g. the sizing field of
-         *          GEO::compute_sizing_field()) is part of the object's data.
-         * @param[in] filename Path of the file to write.
+         * @details HexEx requires exactly one compatible UVW field here.
+         *          Use save_hexex() to select among several. Other formats
+         *          use the registered GeoGram handlers with all attributes.
          * @return true when the file was written.
          */
         bool save(const std::string& filename) override;
 
-        /**
-         * @brief Whether the mesh can be written in a file format.
-         * @details A mesh is written by the mesh IO handler registered for the
-         *          extension. The handlers GeoLio adds for the formats of other
-         *          tools only read them (see
-         *          geolio::register_additional_MeshIOHandlers()), so those
-         *          extensions are refused: choosing one in the save dialog could
-         *          only fail.
-         */
+        /// Names of the cell-corner maps available for HexEx export.
+        [[nodiscard]] std::vector<std::string> hexex_attributes() const;
+
+        /// Write geometry, tetrahedra and one named corner map in local vertex order.
+        /// Returns false for incompatible input or a file error.
+        [[nodiscard]] bool save_hexex(
+            const std::string& filename,
+            const std::string& attribute) const;
+
+        /// HexEx is offered only for tetrahedral meshes with a corner map.
         [[nodiscard]] bool can_write_extension(
             const std::string& extension
             ) const override;
@@ -442,6 +438,13 @@ namespace geolio::geobox
             template <class T>
             [[nodiscard]] bool holds() const {
                 return element_type == typeid(T).name();
+            }
+
+            /// Both layouts bind to a single GEO::vec3 per cell corner.
+            [[nodiscard]] bool is_corner_uvw() const {
+                return subelements == GEO::MESH_CELL_CORNERS &&
+                       ((holds<double>() && dimension == 3) ||
+                        (holds<GEO::vec3>() && dimension == 1));
             }
 
             /**
